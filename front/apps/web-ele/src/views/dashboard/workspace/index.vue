@@ -9,7 +9,7 @@ import { useRouter } from 'vue-router';
 import { Page } from '@vben/common-ui';
 import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
 import { preferences } from '@vben/preferences';
-import { useUserStore } from '@vben/stores';
+import { useAccessStore, useUserStore } from '@vben/stores';
 
 import {
   ElAvatar,
@@ -23,6 +23,7 @@ import { getDashboardSummaryApi } from '#/api/dashboard';
 import { $t } from '#/locales';
 
 const userStore = useUserStore();
+const accessStore = useAccessStore();
 const router = useRouter();
 
 const summary = ref<DashboardSummary>();
@@ -51,18 +52,26 @@ const todayText = computed(() => {
   });
 });
 
-/** 6 张今日概况卡：今日发生了什么（累计规模指标由分析页承载），点击跳转对应管理页；受监控权限控制的计数无权限时为 null，对应卡片不渲染 */
+/** 6 张今日概况卡：今日发生了什么（累计规模指标由分析页承载）；code 为跳转目标页权限码（空=无限制），受监控权限控制的计数无权限时为 null，对应卡片不渲染 */
 const statCards = computed(() => {
   const today = summary.value?.today;
   return [
-    { color: '#67c23a', label: $t('dashboard.workspace.stat.todayLoginSuccess'), path: '/monitor/login-log', value: today?.loginSuccess },
-    { color: '#f56c6c', label: $t('dashboard.workspace.stat.todayLoginFail'), path: '/monitor/login-log', value: today?.loginFail },
-    { color: '#e6a23c', label: $t('dashboard.workspace.stat.todayOper'), path: '/monitor/oper-log', value: today?.operCount },
-    { color: '#36cfc9', label: $t('dashboard.workspace.stat.online'), path: '/monitor/online', value: summary.value?.totals.onlineCount ?? 0 },
-    { color: '#8b5cf6', label: $t('dashboard.workspace.stat.todayAiCalls'), path: '/analytics', value: summary.value?.aiUsage.todayCalls ?? 0 },
-    { color: '#fa8c16', label: $t('dashboard.workspace.stat.todayAiTokens'), path: '/analytics', value: summary.value?.aiUsage.todayTokens ?? 0 },
+    { code: 'Monitor:LoginLog:List', color: '#67c23a', label: $t('dashboard.workspace.stat.todayLoginSuccess'), path: '/monitor/login-log', value: today?.loginSuccess },
+    { code: 'Monitor:LoginLog:List', color: '#f56c6c', label: $t('dashboard.workspace.stat.todayLoginFail'), path: '/monitor/login-log', value: today?.loginFail },
+    { code: 'Monitor:OperLog:List', color: '#e6a23c', label: $t('dashboard.workspace.stat.todayOper'), path: '/monitor/oper-log', value: today?.operCount },
+    { code: 'Monitor:Online:List', color: '#36cfc9', label: $t('dashboard.workspace.stat.online'), path: '/monitor/online', value: summary.value?.totals.onlineCount ?? 0 },
+    { code: '', color: '#8b5cf6', label: $t('dashboard.workspace.stat.todayAiCalls'), path: '/analytics', value: summary.value?.aiUsage.todayCalls ?? 0 },
+    { code: '', color: '#fa8c16', label: $t('dashboard.workspace.stat.todayAiTokens'), path: '/analytics', value: summary.value?.aiUsage.todayTokens ?? 0 },
   ].filter((card) => card.value != null);
 });
+
+/** 卡片点击跳转：按目标页权限码守卫（与 v-access:code 同源的 accessCodes），无权限不响应（统计展示不受影响） */
+function jumpTo(card: { code: string; path: string }) {
+  if (card.code && !accessStore.accessCodes.includes(card.code)) {
+    return;
+  }
+  router.push(card.path);
+}
 
 /** 快捷入口：按当前用户权限码显隐（v-access:code 控制模板渲染）；icon 为完整类名字面量，保证 Tailwind 扫描生成 */
 const quickNavs = [
@@ -147,7 +156,7 @@ onMounted(async () => {
         :key="card.label"
         shadow="hover"
         class="cursor-pointer"
-        @click="router.push(card.path)"
+        @click="jumpTo(card)"
       >
         <div class="text-sm text-gray-500">{{ card.label }}</div>
         <div class="mt-2 text-2xl font-bold" :style="{ color: card.color }">

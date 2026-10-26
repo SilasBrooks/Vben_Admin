@@ -72,6 +72,7 @@ vben:
     # 也会自动携带 Origin 头，后端 CORS 会按此白名单校验，故部署端口必须登记在此
     allowed-origins:
       - http://localhost:5777
+      - http://127.0.0.1:5777
       - http://localhost:5666
       - http://localhost:5888
   captcha:
