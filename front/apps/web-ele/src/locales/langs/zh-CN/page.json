@@ -11,6 +11,9 @@
     "analytics": "分析页",
     "workspace": "工作台"
   },
+  "ai": {
+    "title": "AI 平台"
+  },
   "system": {
     "title": "系统管理",
     "user": "用户管理",
@@ -23,9 +26,7 @@
     "llm": "模型配置",
     "embedding": "Embedding 配置",
     "kb": "知识库",
-    "skill": "AI 技能",
-    "rerank": "精排配置",
-    "kbEval": "检索评测"
+    "skill": "AI 技能"
   },
   "monitor": {
     "title": "系统监控",

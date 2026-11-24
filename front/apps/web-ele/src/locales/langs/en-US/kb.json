@@ -34,7 +34,6 @@
   "topKLabel": "Top K",
   "chunkSeq": "Chunk",
   "rrfScore": "Fusion",
-  "rerankScore": "Rerank",
   "match": {
     "both": "Both",
     "fts": "FTS",

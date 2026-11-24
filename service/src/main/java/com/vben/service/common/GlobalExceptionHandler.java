@@ -58,6 +58,15 @@ public class GlobalExceptionHandler {
     return ResponseEntity.notFound().build();
   }
 
+  /** AI 上游（LLM/Embedding）不可用或响应异常：502 携带可读原因，不落 500 兜底 */
+  @ExceptionHandler(
+      com.vben.service.module.ai.client.AiUpstreamException.class)
+  public ResponseEntity<R<Void>> handleAiUpstream(
+      com.vben.service.module.ai.client.AiUpstreamException e) {
+    log.warn("AI 上游调用失败: {}", e.getMessage());
+    return ResponseEntity.status(502).body(R.fail(e.getMessage(), e.getMessage()));
+  }
+
   /** 兜底 */
   @ExceptionHandler(Exception.class)
   public ResponseEntity<R<Void>> handleOther(Exception e) {

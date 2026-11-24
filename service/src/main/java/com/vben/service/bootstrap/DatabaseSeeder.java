@@ -136,60 +136,47 @@ public class DatabaseSeeder implements ApplicationRunner {
         systemCatalogId, false, false).authority("super,admin"));
     Long announcePublish = insertMenu(perm("Notice:Announce:Publish", systemAnnounceId));
 
-    // 模型配置（系统管理 leaf，order 8）：AI 助手底层 LLM 增删改查/激活/连通测试
+    // AI 平台目录（一级目录，order 9200）：收拢模型配置/Embedding/知识库/AI 技能/精排
+    Long aiCatalogId = insertMenu(catalog("AiPlatform", "page.ai.title",
+        "ant-design:cluster-outlined", 9200, "/ai", "/system/llm", 0L, false, false)
+        .authority("super,admin"));
+
+    // 模型配置（AI 平台 leaf，order 1）：AI 助手底层 LLM 增删改查/激活/连通测试
     Long systemLlmId = insertMenu(leaf("SystemLlm", "page.system.llm",
-        "ant-design:robot-outlined", 8, "/system/llm", "/system/llm/index",
-        systemCatalogId, false, false).authority("super,admin"));
+        "ant-design:robot-outlined", 1, "/system/llm", "/system/llm/index",
+        aiCatalogId, false, false).authority("super,admin"));
     Long llmList = insertMenu(perm("System:Llm:List", systemLlmId));
     Long llmAdd = insertMenu(perm("System:Llm:Add", systemLlmId));
     Long llmEdit = insertMenu(perm("System:Llm:Edit", systemLlmId));
     Long llmDelete = insertMenu(perm("System:Llm:Delete", systemLlmId));
     Long llmActivate = insertMenu(perm("System:Llm:Activate", systemLlmId));
 
-    // 嵌入配置（系统管理 leaf，order 9）：知识库向量化所用 Embedding 模型
+    // 嵌入配置（AI 平台 leaf，order 2）：知识库向量化所用 Embedding 模型
     Long systemEmbId = insertMenu(leaf("SystemEmb", "page.system.embedding",
-        "ant-design:api-outlined", 9, "/system/embedding", "/system/embedding/index",
-        systemCatalogId, false, false).authority("super,admin"));
+        "ant-design:api-outlined", 2, "/system/embedding", "/system/embedding/index",
+        aiCatalogId, false, false).authority("super,admin"));
     Long embList = insertMenu(perm("System:Emb:List", systemEmbId));
     Long embAdd = insertMenu(perm("System:Emb:Add", systemEmbId));
     Long embEdit = insertMenu(perm("System:Emb:Edit", systemEmbId));
     Long embDelete = insertMenu(perm("System:Emb:Delete", systemEmbId));
     Long embActivate = insertMenu(perm("System:Emb:Activate", systemEmbId));
 
-    // 知识库（系统管理 leaf，order 10）：AI 助手 RAG 检索的文档底座
+    // 知识库（AI 平台 leaf，order 3）：AI 助手 RAG 检索的文档底座
     Long systemKbId = insertMenu(leaf("SystemKb", "page.system.kb",
-        "ant-design:database-outlined", 10, "/system/kb", "/system/kb/index",
-        systemCatalogId, false, false).authority("super,admin"));
+        "ant-design:database-outlined", 3, "/system/kb", "/system/kb/index",
+        aiCatalogId, false, false).authority("super,admin"));
     Long kbList = insertMenu(perm("Kb:Doc:List", systemKbId));
     Long kbUpload = insertMenu(perm("Kb:Doc:Upload", systemKbId));
     Long kbDelete = insertMenu(perm("Kb:Doc:Delete", systemKbId));
 
-    // AI 技能（系统管理 leaf，order 11）：Claude 式能力包，渐进式披露扩展助手能力
+    // AI 技能（AI 平台 leaf，order 4）：Claude 式能力包，渐进式披露扩展助手能力
     Long systemSkillId = insertMenu(leaf("SystemSkill", "page.system.skill",
-        "ant-design:thunderbolt-outlined", 11, "/system/skill", "/system/skill/index",
-        systemCatalogId, false, false).authority("super,admin"));
+        "ant-design:thunderbolt-outlined", 4, "/system/skill", "/system/skill/index",
+        aiCatalogId, false, false).authority("super,admin"));
     Long skillList = insertMenu(perm("System:Skill:List", systemSkillId));
     Long skillAdd = insertMenu(perm("System:Skill:Add", systemSkillId));
     Long skillEdit = insertMenu(perm("System:Skill:Edit", systemSkillId));
     Long skillDelete = insertMenu(perm("System:Skill:Delete", systemSkillId));
-
-    // 精排配置（系统管理 leaf，order 12）：知识库检索精排所用 Rerank 模型
-    Long systemRerankId = insertMenu(leaf("SystemRerank", "page.system.rerank",
-        "ant-design:filter-outlined", 12, "/system/rerank", "/system/rerank/index",
-        systemCatalogId, false, false).authority("super,admin"));
-    Long rerankList = insertMenu(perm("System:Rerank:List", systemRerankId));
-    Long rerankAdd = insertMenu(perm("System:Rerank:Add", systemRerankId));
-    Long rerankEdit = insertMenu(perm("System:Rerank:Edit", systemRerankId));
-    Long rerankDelete = insertMenu(perm("System:Rerank:Delete", systemRerankId));
-    Long rerankActivate = insertMenu(perm("System:Rerank:Activate", systemRerankId));
-
-    // 检索评测（系统管理 leaf，order 13）：知识库检索质量评测集与 Hit@K/MRR 指标
-    Long systemKbEvalId = insertMenu(leaf("SystemKbEval", "page.system.kbEval",
-        "ant-design:experiment-outlined", 13, "/system/kb-eval", "/system/kb-eval/index",
-        systemCatalogId, false, false).authority("super,admin"));
-    Long kbEvalList = insertMenu(perm("Kb:Eval:List", systemKbEvalId));
-    Long kbEvalManage = insertMenu(perm("Kb:Eval:Manage", systemKbEvalId));
-    Long kbEvalRun = insertMenu(perm("Kb:Eval:Run", systemKbEvalId));
 
     // 系统监控模块（Monitor）：super/admin 可见，user 不可见
     Long monitorCatalogId = insertMenu(catalog("Monitor", "page.monitor.title",
@@ -224,12 +211,11 @@ public class DatabaseSeeder implements ApplicationRunner {
         dictList, dictAdd, dictEdit, dictDelete,
         systemFileId, fileList, fileUpload, fileDelete,
         systemAnnounceId, announcePublish,
+        aiCatalogId,
         systemLlmId, llmList, llmAdd, llmEdit, llmDelete, llmActivate,
         systemEmbId, embList, embAdd, embEdit, embDelete, embActivate,
         systemKbId, kbList, kbUpload, kbDelete,
         systemSkillId, skillList, skillAdd, skillEdit, skillDelete,
-        systemRerankId, rerankList, rerankAdd, rerankEdit, rerankDelete, rerankActivate,
-        systemKbEvalId, kbEvalList, kbEvalManage, kbEvalRun,
         monitorCatalogId, monitorOperLogId, monitorLoginLogId, monitorOnlineId,
         operLogList, operLogDelete, loginLogList, loginLogDelete, onlineList, onlineKick);
 

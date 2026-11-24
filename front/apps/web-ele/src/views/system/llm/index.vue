@@ -126,7 +126,8 @@ async function testConnect(row: LlmItem) {
     );
   } catch (error) {
     loading.close();
-    const reason = error instanceof Error ? error.message : String(error);
+    // request 客户端对带响应的错误抛出的是后端 R 报文（普通对象），可读原因在 message 字段
+    const reason = (error as { message?: string })?.message ?? String(error);
     ElMessage.error($t('llm.testFailed', { reason }));
   }
 }

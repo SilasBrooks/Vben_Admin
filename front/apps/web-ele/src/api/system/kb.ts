@@ -16,14 +16,13 @@ export interface KbDocItem {
   uploaderName: string;
 }
 
-/** 混合检索命中片段（score 为 RRF 融合分，matchType 标识命中通道；rerankScore 有值=经精排） */
+/** 混合检索命中片段（score 为 RRF 融合分，matchType 标识命中通道） */
 export interface KbSearchHit {
   content: string;
   docId: number;
   fileName: string;
   id: number;
   matchType: 'both' | 'fts' | 'vector';
-  rerankScore?: null | number;
   score: number;
   seq: number;
   vecScore: number;

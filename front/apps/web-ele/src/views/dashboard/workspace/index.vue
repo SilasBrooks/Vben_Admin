@@ -77,7 +77,6 @@ function jumpTo(card: { code: string; path: string }) {
 const quickNavs = [
   { code: '', color: '#8b5cf6', icon: 'icon-[ant-design--message-outlined]', label: $t('dashboard.workspace.nav.imChat'), path: '/im' },
   { code: 'Kb:Doc:List', color: '#36cfc9', icon: 'icon-[ant-design--database-outlined]', label: $t('dashboard.workspace.nav.kb'), path: '/system/kb' },
-  { code: 'Kb:Eval:List', color: '#fa541c', icon: 'icon-[ant-design--experiment-outlined]', label: $t('dashboard.workspace.nav.kbEval'), path: '/system/kb-eval' },
   { code: 'System:Llm:List', color: '#409eff', icon: 'icon-[ant-design--robot-outlined]', label: $t('dashboard.workspace.nav.llm'), path: '/system/llm' },
   { code: 'System:User:List', color: '#67c23a', icon: 'icon-[ant-design--team-outlined]', label: $t('dashboard.workspace.nav.user'), path: '/system/user' },
   { code: 'System:Dict:List', color: '#e6a23c', icon: 'icon-[ant-design--book-outlined]', label: $t('dashboard.workspace.nav.dict'), path: '/system/dict' },

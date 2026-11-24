@@ -363,7 +363,7 @@ username 解析 MUST 精确匹配唯一用户；0 个或多个匹配 MUST 返回
 
 ### Requirement: 知识库引用溯源卡片
 
-当本轮对话执行 `search_knowledge` 工具且检索命中时，后端 MUST 通过 SSE 事件 `citations` 下发结构化出处列表，每条出处 SHALL 包含文档名（docName）、文档 id（docId）、块序号（seq）、得分（score，有精排时为精排得分）与内容摘要（content，与回喂模型的片段一致并同样裁剪）。一次对话中出现多次命中 SHALL 逐次下发或合并下发，前端 MUST 按文档 id + 块序号去重后在对应助手气泡下方渲染溯源卡片。
+当本轮对话执行 `search_knowledge` 工具且检索命中时，后端 MUST 通过 SSE 事件 `citations` 下发结构化出处列表，每条出处 SHALL 包含文档名（docName）、文档 id（docId）、块序号（seq）、得分（score，RRF 融合分）与内容摘要（content，与回喂模型的片段一致并同样裁剪）。一次对话中出现多次命中 SHALL 逐次下发或合并下发，前端 MUST 按文档 id + 块序号去重后在对应助手气泡下方渲染溯源卡片。
 
 溯源卡片 MUST 展示文档名、块序号与得分，默认收起内容摘要（可展开查看完整摘要文本）；卡片 SHALL 提供「查看原文」入口（出处含 docId 时），点击后 SHALL 打开文档原文预览弹窗：调用文档预览接口加载按块分隔的文档正文，SHALL 自动滚动定位到引用块并高亮标记；文档已删除或加载失败时 MUST 展示可读错误提示。出处不含 docId 时（存量会话恢复场景）MUST 隐藏该入口。卡片数量上限与回喂片段数一致（Top-K）。卡片渲染 MUST 与 Markdown 正文互不干扰，且 MUST NOT 引入 HTML 注入风险（摘要按纯文本展示）。
 

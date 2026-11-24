@@ -22,7 +22,6 @@
     "nav": {
       "imChat": "AI Chat",
       "kb": "AI Knowledge Base",
-      "kbEval": "Retrieval Eval",
       "llm": "Model Config",
       "user": "User Management",
       "dict": "Data Dictionary",

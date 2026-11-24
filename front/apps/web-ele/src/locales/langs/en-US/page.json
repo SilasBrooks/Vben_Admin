@@ -11,6 +11,9 @@
     "analytics": "Analytics",
     "workspace": "Workspace"
   },
+  "ai": {
+    "title": "AI Platform"
+  },
   "system": {
     "title": "System",
     "user": "Users",
@@ -23,9 +26,7 @@
     "llm": "Model Config",
     "embedding": "Embedding Config",
     "kb": "Knowledge Base",
-    "skill": "AI Skills",
-    "rerank": "Rerank Config",
-    "kbEval": "Retrieval Eval"
+    "skill": "AI Skills"
   },
   "monitor": {
     "title": "Monitor",

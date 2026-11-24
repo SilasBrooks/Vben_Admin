@@ -69,7 +69,8 @@ async function handleSearch() {
     hits.value = await searchKbApi(query, (values.topK as number) || 4);
     searched.value = true;
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    // request 客户端对带响应的错误抛出的是后端 R 报文（普通对象），可读原因在 message 字段
+    const reason = (error as { message?: string })?.message ?? String(error);
     ElMessage.error($t('kb.searchFailed', { reason }));
   } finally {
     modalApi.unlock();
@@ -94,14 +95,7 @@ async function handleSearch() {
             <el-tag :type="matchTagType(hit.matchType)" size="small" effect="plain">
               {{ $t(`kb.match.${hit.matchType}`) }}
             </el-tag>
-            <!-- 精排生效（rerankScore 有值）显示精排分并保留融合分参考，否则仅融合分 -->
-            <template v-if="hit.rerankScore != null">
-              <el-tag size="small" effect="dark" type="danger">
-                {{ $t('kb.rerankScore') }} {{ hit.rerankScore.toFixed(4) }}
-              </el-tag>
-              <span class="text-foreground/50">RRF {{ hit.score.toFixed(4) }}</span>
-            </template>
-            <span v-else>{{ $t('kb.rrfScore') }} {{ hit.score.toFixed(4) }}</span>
+            <span>{{ $t('kb.rrfScore') }} {{ hit.score.toFixed(4) }}</span>
           </span>
         </div>
         <div class="whitespace-pre-wrap break-words">{{ hit.content }}</div>

@@ -25,6 +25,8 @@ const [DictDataFormModal, dictDataFormApi] = useVbenModal({
 });
 
 const [Modal, modalApi] = useVbenModal({
+  // 纯查看/维护列表弹窗，无提交语义，隐藏默认「取消/确认」footer
+  footer: false,
   onOpenChange(isOpen) {
     if (isOpen) {
       const data = modalApi.getData<{ dictName: string; dictType: string }>();
