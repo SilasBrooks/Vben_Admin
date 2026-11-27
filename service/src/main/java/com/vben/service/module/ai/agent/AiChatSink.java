@@ -13,6 +13,12 @@ public interface AiChatSink {
   void delta(String text);
 
   /**
+   * 思考型模型的思考内容流式片段（delta.reasoning_content 透传）：
+   * 仅逐片下发前端展示，MUST NOT 进入持久化协议历史。
+   */
+  void reasoning(String text);
+
+  /**
    * 需要持久化进会话历史的消息（按顺序）：
    * 每轮模型回复（文本或 tool_calls）、查询工具的自动执行结果、计划校验失败的回喂。
    * 前端收到后追加进 messages，供后续请求原样回传。

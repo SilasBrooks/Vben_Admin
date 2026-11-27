@@ -11,6 +11,12 @@ WORKDIR /build
 
 # 先拷依赖清单并预拉依赖，形成缓存层：源码变更时无需重新下载依赖
 COPY pom.xml .
+# Maven 依赖走阿里云镜像：中央仓库直连在国内易超时卡死
+RUN mkdir -p /root/.m2 && printf '%s\n' \
+  '<settings><mirrors><mirror>' \
+  '  <id>aliyun</id><mirrorOf>central</mirrorOf>' \
+  '  <url>https://maven.aliyun.com/repository/public</url>' \
+  '</mirror></mirrors></settings>' > /root/.m2/settings.xml
 RUN mvn -q -B dependency:go-offline
 
 COPY src ./src

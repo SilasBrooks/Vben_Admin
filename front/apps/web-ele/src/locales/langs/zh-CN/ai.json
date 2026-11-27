@@ -6,6 +6,8 @@
     "clearSession": "清空会话",
     "clear": "清空",
     "close": "关闭",
+    "fullscreen": "全屏",
+    "exitFullscreen": "退出全屏",
     "welcome": "你好！我是系统管理助手，可以帮你查询和创建数据。",
     "suggestionDepartments": "系统里有哪些部门？",
     "suggestionCreateRole": "帮我创建一个角色：标识 testrole，名称测试角色",
@@ -14,6 +16,8 @@
     "send": "发送",
     "stop": "停止",
     "thinking": "思考中",
+    "thoughtDone": "已深度思考（用时 {0}）",
+    "scrollToBottom": "回到底部",
     "executeFailed": "执行失败，请稍后重试",
     "copy": "复制",
     "copied": "已复制",
@@ -43,8 +47,8 @@
     "dangerConfirmTitle": "该步骤为高危操作，删除/重置等不可逆变更，确认继续？",
     "dangerConfirm": "仍要执行",
     "dangerCancel": "放弃后续步骤",
-    "completed": "✅ 计划已全部完成",
-    "failed": "❌ 计划执行失败，已终止",
+    "completed": "计划已全部完成",
+    "failed": "计划执行失败，已终止",
     "cancelled": "计划已取消",
     "statusPending": "等待执行"
   }

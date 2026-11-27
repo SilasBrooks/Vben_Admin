@@ -61,6 +61,46 @@ public class EmbeddingClient {
   public record EmbedResult(List<float[]> vectors, int dimension) {
   }
 
+  /** 主备链向量化结果：附带实际服务的端点（查询缓存 key 须绑定实际模型，文档管线须固定端点） */
+  public record EmbedChainResult(List<float[]> vectors, int dimension, EmbEndpoint endpoint) {
+
+    public String model() {
+      return endpoint.model();
+    }
+  }
+
+  /**
+   * 主备链批量向量化：按链顺序尝试，仅连接/认证/上游 5xx 失败切换下一个备选各重试一次，
+   * 全部失败抛主配置的原始异常（不静默降级）。成功时返回实际服务的端点。
+   */
+  public EmbedChainResult embedChain(List<EmbEndpoint> chain, List<String> texts) {
+    AiUpstreamException primaryFailure = null;
+    for (int i = 0; i < chain.size(); i++) {
+      EmbEndpoint endpoint = chain.get(i);
+      boolean last = i == chain.size() - 1;
+      try {
+        EmbedResult result = embed(endpoint, texts);
+        if (i > 0) {
+          log.warn("Embedding 主备切换生效：本次向量化改用备选配置（model={}）", endpoint.model());
+        }
+        return new EmbedChainResult(result.vectors(), result.dimension(), endpoint);
+      } catch (AiUpstreamException e) {
+        // 业务类失败（OTHER）或已是最后一个配置：不再切换
+        if (!e.isSwitchable() || last) {
+          throw primaryFailure != null ? primaryFailure : e;
+        }
+        if (primaryFailure == null) {
+          primaryFailure = e;
+        }
+        log.warn("Embedding 主备切换：配置[{}]调用失败（{}），自动切换下一备选", endpoint.model(),
+            e.getMessage());
+      }
+    }
+    // 防御兜底：最后一个失败必抛，理论不可达
+    throw primaryFailure != null ? primaryFailure
+        : new AiUpstreamException("Embedding 服务暂不可用，请稍后重试");
+  }
+
   /**
    * 批量向量化：自动拆分调用，返回顺序与输入一致。
    * 方舟多模态协议的 input 语义是「多个部件合成一个向量」，
@@ -119,13 +159,21 @@ public class EmbeddingClient {
     try {
       response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
     } catch (java.net.http.HttpTimeoutException e) {
-      throw new AiUpstreamException("Embedding 服务响应超时，请稍后重试", e);
+      throw AiUpstreamException.connection("Embedding 服务响应超时，请稍后重试", e);
     } catch (Exception e) {
-      throw new AiUpstreamException("无法连接到 Embedding 接口地址，请检查地址与网络可达性", e);
+      throw AiUpstreamException.connection("无法连接到 Embedding 接口地址，请检查地址与网络可达性", e);
     }
 
     if (response.statusCode() != 200) {
-      throw new AiUpstreamException(mapHttpError(response.statusCode(), response.body(), uri));
+      int status = response.statusCode();
+      String message = mapHttpError(status, response.body(), uri);
+      if (status == 401 || status == 402 || status == 403) {
+        throw AiUpstreamException.auth(message);
+      }
+      if (status >= 500) {
+        throw AiUpstreamException.server(message);
+      }
+      throw new AiUpstreamException(message);
     }
     return parseVectors(response.body());
   }

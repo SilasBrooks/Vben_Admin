@@ -21,9 +21,12 @@ import com.vben.service.module.ai.tool.AiToolResult;
 import com.vben.service.security.LoginUser;
 import com.vben.service.security.LoginUserHolder;
 import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.annotation.PostConstruct;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -59,6 +62,15 @@ public class AiController {
   private final AiPlanService planService;
   private final AiToolExecutor toolExecutor;
   private final ObjectMapper objectMapper;
+  private final com.vben.service.config.VbenProperties vbenProperties;
+
+  /** 全局 AI 并发闸门：容量取 vben.ai.max-concurrent，超限快速拒绝（繁忙提示） */
+  private Semaphore concurrencyGate;
+
+  @PostConstruct
+  void initConcurrencyGate() {
+    concurrencyGate = new Semaphore(Math.max(1, vbenProperties.getAi().getMaxConcurrent()));
+  }
 
   /** 对话请求（前端持有完整会话历史） */
   public record AiChatDto(List<AiMessageDto> messages) {
@@ -97,12 +109,21 @@ public class AiController {
 
   @RateLimit(name = "ai:chat", limit = 10, windowSeconds = 60, scope = RateLimit.Scope.USER)
   @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-  public SseEmitter chat(@RequestBody AiChatDto dto) {
+  public SseEmitter chat(@RequestBody AiChatDto dto, HttpServletResponse response) {
+    sseProxyHeaders(response);
     // 在请求线程捕获登录用户，传播到异步工作线程（LoginUserHolder 是 ThreadLocal）
     com.vben.service.security.LoginUser currentUser =
         com.vben.service.security.LoginUserHolder.require();
 
     SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
+    // 并发闸门：超限立即发可读「繁忙」错误并结束，不排队占用资源
+    if (!concurrencyGate.tryAcquire()) {
+      safeSend(emitter, "error",
+          Map.of("message", com.vben.service.common.I18nMessage.get("error.ai.busy")),
+          objectMapper);
+      emitter.complete();
+      return emitter;
+    }
     CancelToken cancelToken = new CancelToken();
     emitter.onCompletion(cancelToken::cancel);
     emitter.onTimeout(() -> {
@@ -113,7 +134,8 @@ public class AiController {
 
     List<DeepMessage> inbound = toDeepMessages(dto.messages());
 
-    Thread worker = new Thread(() -> {
+    // 虚拟线程承载 SSE 工作流：阻塞型上游 IO 不占用平台线程
+    Thread.ofVirtual().name("ai-chat-", 0).start(() -> {
       com.vben.service.security.LoginUserHolder.set(currentUser);
       try {
         chatService.chat(inbound, new SseChatSink(emitter, objectMapper), cancelToken);
@@ -131,11 +153,10 @@ public class AiController {
             objectMapper);
         emitter.complete();
       } finally {
+        concurrencyGate.release();
         com.vben.service.security.LoginUserHolder.clear();
       }
-    }, "ai-chat-worker");
-    worker.setDaemon(true);
-    worker.start();
+    });
 
     return emitter;
   }
@@ -157,32 +178,48 @@ public class AiController {
   @OperLog(module = "AI助手", description = "执行AI多步计划")
   @RateLimit(name = "ai:plan", limit = 6, windowSeconds = 60, scope = RateLimit.Scope.USER)
   @PostMapping(value = "/plan/execute", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-  public SseEmitter executePlan(@RequestBody PlanExecuteDto dto) {
+  public SseEmitter executePlan(@RequestBody PlanExecuteDto dto, HttpServletResponse response) {
     LoginUser currentUser = LoginUserHolder.require();
     List<PlanStepDto> stepDtos = dto.steps() == null ? List.of() : dto.steps();
     JsonNode stepsNode = objectMapper.valueToTree(stepDtos);
     String goal = dto.goal() == null ? "" : dto.goal();
-    return startPlanSse(currentUser, emitter ->
+    return startPlanSse(currentUser, response, emitter ->
         planService.execute(goal, stepsNode, currentUser, new SsePlanSink(emitter, objectMapper)));
   }
 
   /** 高危步骤二次确认（confirmed=true）或取消（false）后的继续执行（SSE） */
   @RateLimit(name = "ai:plan", limit = 6, windowSeconds = 60, scope = RateLimit.Scope.USER)
   @PostMapping(value = "/plan/continue", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-  public SseEmitter continuePlan(@RequestBody PlanContinueDto dto) {
+  public SseEmitter continuePlan(@RequestBody PlanContinueDto dto, HttpServletResponse response) {
     LoginUser currentUser = LoginUserHolder.require();
-    return startPlanSse(currentUser, emitter -> planService.continuePlan(dto.planId(), dto.confirmed(),
-        currentUser, new SsePlanSink(emitter, objectMapper)));
+    return startPlanSse(currentUser, response, emitter ->
+        planService.continuePlan(dto.planId(), dto.confirmed(),
+            currentUser, new SsePlanSink(emitter, objectMapper)));
+  }
+
+  /** SSE 反代兼容响应头：禁用 nginx 缓冲与中间层缓存，保证流式逐条下发 */
+  private void sseProxyHeaders(HttpServletResponse response) {
+    response.setHeader("X-Accel-Buffering", "no");
+    response.setHeader("Cache-Control", "no-cache");
   }
 
   /** 计划 SSE 公共启动逻辑：在请求线程捕获登录用户，传播到异步工作线程 */
-  private SseEmitter startPlanSse(LoginUser currentUser,
+  private SseEmitter startPlanSse(LoginUser currentUser, HttpServletResponse response,
       java.util.function.Consumer<SseEmitter> task) {
+    sseProxyHeaders(response);
     SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
+    // 与对话共用同一并发闸门：计划执行也受全局 AI 并发上限约束
+    if (!concurrencyGate.tryAcquire()) {
+      safeSend(emitter, "plan_error",
+          Map.of("message", com.vben.service.common.I18nMessage.get("error.ai.busy")),
+          objectMapper);
+      emitter.complete();
+      return emitter;
+    }
     emitter.onTimeout(emitter::complete);
     emitter.onError(e -> {
     });
-    Thread worker = new Thread(() -> {
+    Thread.ofVirtual().name("ai-plan-", 0).start(() -> {
       LoginUserHolder.set(currentUser);
       try {
         task.accept(emitter);
@@ -198,11 +235,10 @@ public class AiController {
             objectMapper);
       } finally {
         emitter.complete();
+        concurrencyGate.release();
         LoginUserHolder.clear();
       }
-    }, "ai-plan-worker");
-    worker.setDaemon(true);
-    worker.start();
+    });
     return emitter;
   }
 
@@ -262,6 +298,11 @@ public class AiController {
     @Override
     public void delta(String text) {
       safeSend(emitter, "delta", java.util.Map.of("text", text), objectMapper);
+    }
+
+    @Override
+    public void reasoning(String text) {
+      safeSend(emitter, "reasoning", java.util.Map.of("text", text), objectMapper);
     }
 
     @Override

@@ -161,7 +161,7 @@
 
 ### Requirement: 混合检索与 RRF 融合排序
 
-系统 SHALL 提供混合检索接口（Kb:Doc:List）：输入查询文本，并行执行两路召回——①向量通道：经激活的 Embedding 配置向量化后按 pgvector 余弦距离取 Top-K；②全文通道：查询文本经应用侧分词后按 tsvector GIN 索引取 Top-K（仅命中完成状态文档）。两路结果 SHALL 按 RRF（Reciprocal Rank Fusion）融合排序，每条 SHALL 包含文档名、文档 id、块序号、正文、融合得分（rrfScore，越大越相关）、向量相似度（vecScore = 1 - 余弦距离）与匹配通道（matchType：`vector` 仅向量命中 / `fts` 仅全文命中 / `both` 双通道命中）。查询维度与库中向量维度 MUST NOT 一致性冲突（不一致时返回可读错误而非脏结果）。查询文本无有效分词 token（纯符号等）时 SHALL 退化为纯向量检索。知识库为空或检索无命中时 SHALL 返回空列表而非错误。检索 SHALL 固定返回 RRF 融合分降序的 Top-K，MUST NOT 引入任何第二阶段重排层（Rerank 精排已整体移除，召回宽度即最终 Top-K）。
+系统 SHALL 提供混合检索接口（Kb:Doc:List）：查询文本并行两路召回——向量通道经激活的 Embedding 配置向量化后按 pgvector 余弦距离取 Top-K；全文通道经应用侧分词后按 tsvector GIN 索引取 Top-K（仅命中完成状态文档）。两路结果 SHALL 按 RRF（Reciprocal Rank Fusion）融合排序，每条 SHALL 包含文档名、文档 id、块序号、正文、融合得分 rrfScore、向量相似度 vecScore（=1-余弦距离）与匹配通道 matchType（vector 仅向量命中 / fts 仅全文命中 / both 双通道命中）。查询向量 SHALL 优先读取 Redis 缓存（规则见 ai/runtime-reliability）。检索 SHALL 固定返回 RRF 融合分降序的 Top-K，MUST NOT 引入任何第二阶段重排层（召回宽度即最终 Top-K）。
 
 #### Scenario: 精确关键词全文通道召回
 
@@ -187,3 +187,8 @@
 
 - **WHEN** 未上传任何文档时执行检索
 - **THEN** 返回空列表，不报错
+
+#### Scenario: 重复查询命中向量缓存
+
+- **WHEN** 同一模型下同一查询文本第二次执行检索
+- **THEN** 直接使用缓存向量完成检索，上游 Embedding 接口零调用

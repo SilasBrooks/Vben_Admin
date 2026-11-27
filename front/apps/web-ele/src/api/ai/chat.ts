@@ -85,6 +85,8 @@ export interface PlanStreamHandlers {
 export interface StreamHandlers {
   /** 正文片段 */
   onDelta: (text: string) => void;
+  /** 思考型模型的思考内容片段（仅流式展示，不进持久化历史） */
+  onReasoning?: (text: string) => void;
   /** 知识库检索出处（渲染溯源卡片） */
   onCitations: (items: AiCitationItem[]) => void;
   /** 需要持久化的历史消息（按顺序） */
@@ -126,6 +128,10 @@ export async function streamAiChat(
       switch (eventName) {
         case 'delta': {
           handlers.onDelta(payload.text ?? '');
+          break;
+        }
+        case 'reasoning': {
+          handlers.onReasoning?.(payload.text ?? '');
           break;
         }
         case 'history': {

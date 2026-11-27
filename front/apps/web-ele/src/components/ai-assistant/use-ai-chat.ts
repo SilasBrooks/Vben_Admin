@@ -84,8 +84,14 @@ export interface AiChatMessage {
   role: 'assistant' | 'tool' | 'user';
   /** 正在流式输出中 */
   streaming?: boolean;
-  /** 等待首个流式片段：显示「思考中」加载态 */
+  /** 思考阶段进行中：显示「思考中」加载态；首个 reasoning 分片起同时流式展示思考面板 */
   thinking?: boolean;
+  /** 思考内容累计文本（reasoning SSE 事件，仅展示用，不回传上游） */
+  reasoning?: string;
+  /** 思考阶段用时毫秒（首个正文分片/history/done/stop/error 时定格） */
+  thinkMs?: number;
+  /** 思考面板展开态；undefined = 默认（思考中展开、结束后收起） */
+  thinkExpanded?: boolean;
   /** thinking 起始时间戳，用于「已处理 Ns」计时 */
   thinkingStart?: number;
   /** role=tool 的关联 id（不渲染气泡，但要回传） */
@@ -248,12 +254,14 @@ export function useAiChat() {
       {
         onDelta: (delta) => {
           const bubble = ensureActiveBubble();
-          // 首片段到达：退出思考态
-          if (bubble.thinking) {
-            bubble.thinking = false;
-            bubble.thinkingStart = undefined;
-          }
+          // 首片段到达：退出思考态（面板定格用时并自动收起）
+          endThinking(bubble);
           bubble.content = (bubble.content ?? '') + delta;
+        },
+        onReasoning: (text) => {
+          const bubble = ensureActiveBubble();
+          // 思考阶段进行中：面板保持展开流式展示，正文未开始
+          bubble.reasoning = (bubble.reasoning ?? '') + text;
         },
         onHistory: (entries) => reconcileHistory(entries),
         onCitations: (items) => {
@@ -551,13 +559,22 @@ export function useAiChat() {
     return bubble;
   }
 
+  /** 思考阶段结束：定格用时（无 thinkingStart 时保持 undefined），面板转完成态自动收起 */
+  function endThinking(bubble: AiChatMessage) {
+    if (!bubble.thinking) return;
+    bubble.thinking = false;
+    bubble.thinkMs = bubble.thinkingStart
+      ? Date.now() - bubble.thinkingStart
+      : bubble.thinkMs;
+    bubble.thinkingStart = undefined;
+  }
+
   function finalizeActive() {
     if (activeId !== null) {
       const found = messages.value.find((m) => m.id === activeId);
       if (found) {
+        endThinking(found);
         found.streaming = false;
-        found.thinking = false;
-        found.thinkingStart = undefined;
       }
       activeId = null;
     }
@@ -585,8 +602,7 @@ export function useAiChat() {
         if (bubble) {
           bubble.content = entry.content;
           bubble.streaming = false;
-          bubble.thinking = false;
-          bubble.thinkingStart = undefined;
+          endThinking(bubble);
           bubble.toolCalls = entry.tool_calls?.map((tc) => ({
             arguments: tc.function.arguments,
             id: tc.id,

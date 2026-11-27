@@ -1,6 +1,7 @@
 package com.vben.service.module.system.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.vben.service.common.BizException;
@@ -116,6 +117,10 @@ public class SysFileService {
       throw BizException.badRequest("error.file.notFound");
     }
     fileMapper.deleteById(id);
+    // 解除头像引用：被删文件若正被 sys_user.avatar 使用，悬空引用会让 IM/个人中心头像 404 破图
+    userMapper.update(null, new LambdaUpdateWrapper<SysUser>()
+        .set(SysUser::getAvatar, null)
+        .eq(SysUser::getAvatar, String.valueOf(id)));
     try {
       storageService.delete(file.getStorageKey());
     } catch (Exception ignored) {

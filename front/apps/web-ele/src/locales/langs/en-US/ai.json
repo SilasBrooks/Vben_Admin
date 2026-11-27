@@ -6,6 +6,8 @@
     "clearSession": "Clear session",
     "clear": "Clear",
     "close": "Close",
+    "fullscreen": "Fullscreen",
+    "exitFullscreen": "Exit fullscreen",
     "welcome": "Hi! I'm the system management assistant. I can help you query and create data.",
     "suggestionDepartments": "What departments are in the system?",
     "suggestionCreateRole": "Create a role: code testrole, name Test Role",
@@ -14,6 +16,8 @@
     "send": "Send",
     "stop": "Stop",
     "thinking": "Thinking",
+    "thoughtDone": "Thought for {0}",
+    "scrollToBottom": "Scroll to bottom",
     "executeFailed": "Execution failed. Please try again later.",
     "copy": "Copy",
     "copied": "Copied",
@@ -43,8 +47,8 @@
     "dangerConfirmTitle": "This step is a dangerous, irreversible operation (delete/reset). Continue?",
     "dangerConfirm": "Execute anyway",
     "dangerCancel": "Abort remaining steps",
-    "completed": "✅ Plan completed",
-    "failed": "❌ Plan failed and was stopped",
+    "completed": "Plan completed",
+    "failed": "Plan failed and was stopped",
     "cancelled": "Plan cancelled",
     "statusPending": "Pending"
   }

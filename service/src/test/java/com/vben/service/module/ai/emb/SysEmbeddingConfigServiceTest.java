@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.vben.service.common.BizException;
+import com.vben.service.module.ai.common.AiKeyCipher;
 import com.vben.service.module.ai.emb.mapper.SysEmbeddingConfigMapper;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -16,15 +17,19 @@ import org.mockito.Mockito;
 
 /**
  * Embedding 模型配置服务单测：不启动容器，mock Mapper 与 EmbeddingClient，
- * 重点验证 Key 脱敏、名称唯一、编辑留空不覆盖 Key、全局唯一激活与激活行禁删、
- * 连通测试实测维度回填。
+ * 重点验证 Key 加密入库与脱敏回显、名称唯一、编辑留空不覆盖 Key、全局唯一激活与
+ * 激活行禁删、连通测试实测维度回填。
  */
 class SysEmbeddingConfigServiceTest {
 
+  /** 测试固定数据密钥（Base64 32 字节） */
+  private static final String TEST_DATA_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+
   private final SysEmbeddingConfigMapper mapper = Mockito.mock(SysEmbeddingConfigMapper.class);
   private final EmbeddingClient embeddingClient = Mockito.mock(EmbeddingClient.class);
+  private final AiKeyCipher cipher = new AiKeyCipher(TEST_DATA_KEY);
   private final SysEmbeddingConfigService service =
-      new SysEmbeddingConfigService(mapper, embeddingClient);
+      new SysEmbeddingConfigService(mapper, embeddingClient, cipher);
 
   private SysEmbeddingConfig cfg(Long id, String name, int isActive, int enabled) {
     SysEmbeddingConfig c = new SysEmbeddingConfig();
@@ -203,8 +208,9 @@ class SysEmbeddingConfigServiceTest {
 
     assertThat(data.get("ok")).isEqualTo(true);
     assertThat(data.get("dimension")).isEqualTo(1024);
-    assertThat(exists.getDimension()).isEqualTo(1024);
-    verify(mapper).updateById(exists);
+    // 维度经 UpdateWrapper 定向回填，不触碰 api_key 列
+    verify(mapper).update(Mockito.isNull(), any());
+    verify(mapper, never()).updateById(Mockito.<SysEmbeddingConfig>any());
   }
 
   // ------------------------------------------------------------------

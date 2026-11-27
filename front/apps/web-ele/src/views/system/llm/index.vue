@@ -61,9 +61,9 @@ const gridOptions: VxeTableGridOptions<LlmItem> = {
     },
     {
       field: 'isActive',
-      title: $t('llm.active'),
+      title: $t('llm.role'),
       width: 90,
-      slots: { default: 'active' },
+      slots: { default: 'role' },
     },
     {
       field: 'createTime',
@@ -183,15 +183,26 @@ async function remove(row: LlmItem) {
         </ElTag>
       </template>
 
-      <template #active="{ row }">
+      <template #role="{ row }">
+        <!-- 主/备语义：激活=主配置；其余启用配置=备选链成员；停用不参与 -->
         <ElTag
-          :type="(row as LlmItem).isActive === 1 ? 'warning' : 'info'"
+          v-if="(row as LlmItem).isActive === 1"
+          type="warning"
           size="small"
-          :effect="(row as LlmItem).isActive === 1 ? 'dark' : 'plain'"
+          effect="dark"
         >
-          {{
-            (row as LlmItem).isActive === 1 ? $t('llm.active') : $t('llm.inactive')
-          }}
+          {{ $t('llm.primary') }}
+        </ElTag>
+        <ElTag
+          v-else-if="(row as LlmItem).enabled === 1"
+          type="primary"
+          size="small"
+          effect="plain"
+        >
+          {{ $t('llm.backup') }}
+        </ElTag>
+        <ElTag v-else type="info" size="small" effect="plain">
+          {{ $t('llm.enabledOff') }}
         </ElTag>
       </template>
 

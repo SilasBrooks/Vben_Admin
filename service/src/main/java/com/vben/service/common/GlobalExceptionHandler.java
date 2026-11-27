@@ -52,6 +52,14 @@ public class GlobalExceptionHandler {
     return ResponseEntity.badRequest().body(R.fail(msg, msg));
   }
 
+  /** 必填请求参数缺失（@RequestParam required）：400 + 指明缺失参数名，不落 500 兜底 */
+  @ExceptionHandler(org.springframework.web.bind.MissingServletRequestParameterException.class)
+  public ResponseEntity<R<Void>> handleMissingParam(
+      org.springframework.web.bind.MissingServletRequestParameterException e) {
+    String msg = I18nMessage.get("error.param.missing", e.getParameterName());
+    return ResponseEntity.badRequest().body(R.fail(msg, msg));
+  }
+
   /** 静态资源/路径不存在（如 springdoc 关闭后的 swagger 端点）：按 404 返回，不落 500 */
   @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
   public ResponseEntity<R<Void>> handleNoResource(Exception e) {

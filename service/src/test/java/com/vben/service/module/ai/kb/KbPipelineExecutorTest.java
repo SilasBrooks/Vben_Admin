@@ -54,8 +54,8 @@ class KbPipelineExecutorTest {
 
   @BeforeEach
   void setUp() {
-    when(resolver.requireActive())
-        .thenReturn(new EmbEndpoint("https://api.example.com", "sk-x", "bge-m3", null, 30));
+    when(resolver.requireChain())
+        .thenReturn(List.of(new EmbEndpoint("https://api.example.com", "sk-x", "bge-m3", null, 30)));
   }
 
   private KbDoc doc(String fileName, Long fileId, Integer totalChunks, Integer processed) {
@@ -70,14 +70,16 @@ class KbPipelineExecutorTest {
   }
 
   private void stubEmbed() {
-    // 返回向量数与请求文本数一致（真实客户端语义），避免多块批次下索引越界
-    when(embeddingClient.embed(any(), anyList())).thenAnswer(inv -> {
+    // 返回向量数与请求文本数一致（真实客户端语义），避免多块批次下索引越界；
+    // 端点取链上首个（与管线「首批选定后固定」语义一致）
+    when(embeddingClient.embedChain(anyList(), anyList())).thenAnswer(inv -> {
       List<String> texts = inv.getArgument(1);
+      List<EmbEndpoint> chainArg = inv.getArgument(0);
       List<float[]> vectors = new java.util.ArrayList<>();
       for (int i = 0; i < texts.size(); i++) {
         vectors.add(new float[] {0.1f, 0.2f});
       }
-      return new EmbeddingClient.EmbedResult(vectors, 2);
+      return new EmbeddingClient.EmbedChainResult(vectors, 2, chainArg.get(0));
     });
   }
 
@@ -119,7 +121,7 @@ class KbPipelineExecutorTest {
 
     executor.submit(DOC_ID, null);
 
-    verify(embeddingClient, never()).embed(any(), anyList());
+    verify(embeddingClient, never()).embedChain(anyList(), anyList());
     verify(chunkMapper, never()).insertChunkText(any(), anyInt(), any(), any());
     verify(docMapper, Mockito.atLeastOnce()).update(Mockito.isNull(), any(UpdateWrapper.class));
   }
@@ -174,7 +176,7 @@ class KbPipelineExecutorTest {
 
     executor.submit(DOC_ID, null);
 
-    verify(embeddingClient, never()).embed(any(), anyList());
+    verify(embeddingClient, never()).embedChain(anyList(), anyList());
     verify(docMapper, Mockito.atLeastOnce()).update(Mockito.isNull(), any(UpdateWrapper.class));
   }
 
@@ -187,7 +189,7 @@ class KbPipelineExecutorTest {
     executor.submit(DOC_ID, content);
 
     verify(chunkMapper, never()).insertChunkText(any(), anyInt(), any(), any());
-    verify(embeddingClient, never()).embed(any(), anyList());
+    verify(embeddingClient, never()).embedChain(anyList(), anyList());
   }
 
   @Test

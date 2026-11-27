@@ -123,6 +123,12 @@ public class AiChatService {
         }
 
         @Override
+        public void onReasoning(String delta) {
+          // 思考内容仅透传前端展示，不参与编排与历史
+          sink.reasoning(delta);
+        }
+
+        @Override
         public void onToolCalls(List<ToolCall> toolCalls) {
           calls.addAll(toolCalls);
         }

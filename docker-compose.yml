@@ -57,6 +57,8 @@ services:
       TZ: Asia/Shanghai
       # AI 助手大模型 Key：宿主机已导出则自动透传，未配置时 AI 功能提示未配置
       DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      # 数据加密密钥（AI API Key 以 AES-GCM 加密入库）：未设置时后端启动 fail-fast
+      VBEN_DATA_KEY: "${VBEN_DATA_KEY:-}"
       # 公开部署前必须更换（见 README 安全红线）
       VBEN_JWT_ACCESS_SECRET: "${VBEN_JWT_ACCESS_SECRET:-docker-demo-access-token-secret-key-32bytes!}"
       VBEN_JWT_REFRESH_SECRET: "${VBEN_JWT_REFRESH_SECRET:-docker-demo-refresh-token-secret-key-32bytes}"

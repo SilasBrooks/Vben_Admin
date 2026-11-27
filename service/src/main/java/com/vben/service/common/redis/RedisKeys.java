@@ -59,6 +59,14 @@ public final class RedisKeys {
     return PREFIX + "ai:plan:" + planId;
   }
 
+  /**
+   * Embedding 查询向量缓存：vben:emb:cache:{model}:{sha256hex(text)}，TTL 7 天。
+   * key 绑定实际服务的模型名（换模型/主备切换自动隔离），仅缓存查询向量。
+   */
+  public static String embeddingVectorCache(String model, String textSha256) {
+    return PREFIX + "emb:cache:" + model + ":" + textSha256;
+  }
+
   /** 用户权限快照：vben:perms:{userId}，值为权限快照 JSON，TTL 5 分钟兜底 */
   public static String perms(Long userId) {
     return PREFIX + "perms:" + userId;

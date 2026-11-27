@@ -1,10 +1,11 @@
 <script lang="ts" setup>
 import type { ImConversation, ImMessage, ImPeer } from '#/api/im';
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 
 import { useAppConfig } from '@vben/hooks';
+import { preferences } from '@vben/preferences';
 import { useAccessStore, useUserStore } from '@vben/stores';
 
 import {
@@ -69,6 +70,13 @@ const dialogVisible = ref(false);
 const selectedPeerId = ref<null | number>(null);
 const scrollbarRef = ref<InstanceType<typeof ElScrollbar>>();
 
+/** 加载失败的头像 URL（文件被删后的悬空引用、鉴权过期等）：回退首字母色块，避免破图空白 */
+const brokenAvatars = reactive(new Set<string>());
+
+function onAvatarError(url: string) {
+  brokenAvatars.add(url);
+}
+
 const sortedConversations = computed(() => {
   const withLast = conversations.value.filter((c) => c.lastMessage);
   const without = conversations.value.filter((c) => !c.lastMessage);
@@ -98,8 +106,10 @@ function avatarColor(id: number): string {
   return AVATAR_COLORS[id % AVATAR_COLORS.length]!;
 }
 
-/** 当前登录用户头像/昵称（自己消息气泡旁的头像用），未设置头像回退首字母色块 */
-const myAvatar = computed(() => userStore.userInfo?.avatar ?? '');
+/** 当前登录用户头像/昵称（自己消息气泡旁的头像用）；未设置头像回退框架默认头像，与顶部头部栏一致 */
+const myAvatar = computed(
+  () => userStore.userInfo?.avatar || preferences.app.defaultAvatar,
+);
 const myName = computed(
   () => userStore.userInfo?.realName || userStore.userInfo?.username || '',
 );
@@ -270,11 +280,19 @@ async function confirmNewChat() {
   await selectConversation(peerId);
 }
 
+/** 会话切换请求序号：仅允许最新一次加载写消息列表，防止慢响应覆盖导致内容串台 */
+let messageRequestSeq = 0;
+
 async function selectConversation(peerId: number) {
   activePeerId.value = peerId;
+  const seq = ++messageRequestSeq;
+  // 进入即清空上一会话的消息：避免旧内容在新会话窗口「闪现后消失」
+  messages.value = [];
+  hasMore.value = false;
   loadingMessages.value = true;
   try {
     const items = await getImMessagesApi(peerId);
+    if (seq !== messageRequestSeq) return; // 期间已切换到其他会话，丢弃过期响应
     messages.value = items;
     hasMore.value = items.length >= PAGE_SIZE;
     await markRead(peerId);
@@ -283,7 +301,9 @@ async function selectConversation(peerId: number) {
   } catch {
     // 失败细节由全局响应拦截器提示，这里静默
   } finally {
-    loadingMessages.value = false;
+    if (seq === messageRequestSeq) {
+      loadingMessages.value = false;
+    }
   }
 }
 
@@ -309,10 +329,12 @@ async function loadMore() {
     return;
   }
   loadingMore.value = true;
+  const seq = messageRequestSeq;
   const wrap = scrollbarRef.value?.wrapRef;
   const prevHeight = wrap?.scrollHeight ?? 0;
   try {
     const items = await getImMessagesApi(peerId, messages.value[0]?.id);
+    if (seq !== messageRequestSeq) return; // 加载期间已切换会话，过期数据不插入
     messages.value = [...items, ...messages.value];
     hasMore.value = items.length >= PAGE_SIZE;
     await nextTick();
@@ -330,8 +352,13 @@ async function handleSend() {
   if (!peerId || !content || sending.value) return;
   sending.value = true;
   const quoteId = quoteTarget.value?.id;
+  const seq = messageRequestSeq;
   try {
     const { message } = await sendImMessageApi(peerId, content, quoteId);
+    if (seq !== messageRequestSeq || peerId !== activePeerId.value) {
+      // 发送期间已切换会话：消息已落库，不追加到当前窗口（重进会话可见）
+      return;
+    }
     messages.value.push(message);
     input.value = '';
     quoteTarget.value = null;
@@ -530,10 +557,11 @@ onBeforeUnmount(() => {
           @contextmenu="openContextMenu($event, { conversation: conv })"
         >
           <img
-            v-if="conv.peer.avatar"
+            v-if="conv.peer.avatar && !brokenAvatars.has(conv.peer.avatar)"
             :src="conv.peer.avatar"
             class="im-avatar"
             alt=""
+            @error="onAvatarError(conv.peer.avatar!)"
           />
           <span
             v-else
@@ -603,10 +631,11 @@ onBeforeUnmount(() => {
               @contextmenu="openContextMenu($event, { message: m })"
             >
               <img
-                v-if="msgAvatar(m)"
+                v-if="msgAvatar(m) && !brokenAvatars.has(msgAvatar(m))"
                 :src="msgAvatar(m)"
                 class="im-msg__avatar"
                 alt=""
+                @error="onAvatarError(msgAvatar(m)!)"
               />
               <span
                 v-else

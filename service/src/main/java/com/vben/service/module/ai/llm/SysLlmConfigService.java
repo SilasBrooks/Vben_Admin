@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.vben.service.common.BizException;
 import com.vben.service.module.ai.client.LlmClient;
+import com.vben.service.module.ai.common.AiKeyCipher;
 import com.vben.service.module.ai.llm.mapper.SysLlmConfigMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -18,8 +19,9 @@ import java.util.Map;
 /**
  * LLM 模型配置服务：CRUD + 全局唯一激活 + 连通性测试。
  *
- * <p>安全约定：api_key 明文入库（内网），出参一律经 {@link #maskKey} 脱敏；
- * 编辑时 key 传空表示保持不变；激活中的配置禁止删除。
+ * <p>安全约定：api_key 以 AES-GCM 密文入库（{@code enc:} 前缀，见 {@link AiKeyCipher}），
+ * 出参一律基于解密原文经 {@link #maskKey} 脱敏；编辑时 key 传空表示保持不变；
+ * 激活中的配置禁止删除。
  */
 @Service
 @RequiredArgsConstructor
@@ -27,14 +29,15 @@ public class SysLlmConfigService {
 
   private final SysLlmConfigMapper mapper;
   private final LlmClient llmClient;
+  private final AiKeyCipher cipher;
 
-  /** 列表回显项（api_key 已脱敏） */
+  /** 列表回显项（api_key 已基于解密原文脱敏） */
   public record Item(Long id, String name, String baseUrl, String apiKey, String model,
                      java.math.BigDecimal temperature, Integer maxTokens, Integer timeoutSeconds,
                      Integer enabled, Integer isActive, String remark, String createTime) {
 
-    static Item from(SysLlmConfig c) {
-      return new Item(c.getId(), c.getName(), c.getBaseUrl(), maskKey(c.getApiKey()),
+    static Item from(SysLlmConfig c, String maskedKey) {
+      return new Item(c.getId(), c.getName(), c.getBaseUrl(), maskedKey,
           c.getModel(), c.getTemperature(), c.getMaxTokens(), c.getTimeoutSeconds(),
           c.getEnabled(), c.getIsActive(), c.getRemark(),
           c.getCreateTime() == null ? null : c.getCreateTime().toString().split("\\.")[0]);
@@ -49,10 +52,10 @@ public class SysLlmConfigService {
     }
     q.orderByDesc("is_active").orderByDesc("create_time");
     IPage<SysLlmConfig> page = mapper.selectPage(new Page<>(pageNo, pageSize), q);
-    return page.convert(Item::from);
+    return page.convert(this::toItem);
   }
 
-  /** 新增：名称唯一；base_url 去末尾斜杠 */
+  /** 新增：名称唯一；base_url 去末尾斜杠；Key 加密入库 */
   public Item create(SysLlmConfig cfg) {
     validate(cfg);
     cfg.setBaseUrl(stripTrailingSlash(cfg.getBaseUrl()));
@@ -60,12 +63,13 @@ public class SysLlmConfigService {
     if (cfg.getApiKey() == null) {
       cfg.setApiKey("");
     }
+    cfg.setApiKey(cipher.encrypt(cfg.getApiKey()));
     requireNameFree(cfg.getName(), null);
     mapper.insert(cfg);
-    return Item.from(mapper.selectById(cfg.getId()));
+    return toItem(mapper.selectById(cfg.getId()));
   }
 
-  /** 更新：apiKey 传空=保持不变；激活/启用状态不由本接口直接改（激活走 activate） */
+  /** 更新：apiKey 传空=保持不变（新 Key 加密入库）；激活/启用状态不由本接口直接改（激活走 activate） */
   public Item update(Long id, SysLlmConfig patch) {
     SysLlmConfig exists = requireExists(id);
     validate(patch);
@@ -83,10 +87,10 @@ public class SysLlmConfigService {
     exists.setRemark(patch.getRemark());
     // key 传空=不修改（回显是脱敏值，客户端无法回传原文）
     if (StringUtils.hasText(patch.getApiKey())) {
-      exists.setApiKey(patch.getApiKey());
+      exists.setApiKey(cipher.encrypt(patch.getApiKey()));
     }
     mapper.updateById(exists);
-    return Item.from(mapper.selectById(id));
+    return toItem(mapper.selectById(id));
   }
 
   /** 删除：激活中的配置禁止删除 */
@@ -110,10 +114,10 @@ public class SysLlmConfigService {
         .set("is_active", 1).eq("id", id));
   }
 
-  /** 连通性测试：真实发一次最小补全请求，返回耗时与模型回复 */
+  /** 连通性测试：真实发一次最小补全请求，返回耗时与模型回复（Key 解密后使用，透明） */
   public Map<String, Object> ping(Long id) {
     SysLlmConfig cfg = requireExists(id);
-    LlmEndpoint endpoint = LlmEndpoint.from(cfg);
+    LlmEndpoint endpoint = endpointOf(cfg);
     LlmClient.PingResult result = llmClient.ping(endpoint);
     Map<String, Object> data = new LinkedHashMap<>();
     data.put("ok", true);
@@ -124,6 +128,21 @@ public class SysLlmConfigService {
   }
 
   // ------------------------------------------------------------------
+
+  /** 实体 → 回显项：Key 解密后脱敏（库中为 enc: 密文，存量明文透明兼容） */
+  private Item toItem(SysLlmConfig c) {
+    return Item.from(c, maskKey(cipher.decrypt(c.getApiKey())));
+  }
+
+  /** 实体 → 调用端点：Key 解密为原文（仅本方法内存内，不落日志不落库） */
+  private LlmEndpoint endpointOf(SysLlmConfig cfg) {
+    return LlmEndpoint.from(withPlainKey(cfg));
+  }
+
+  private SysLlmConfig withPlainKey(SysLlmConfig cfg) {
+    cfg.setApiKey(cipher.decrypt(cfg.getApiKey()));
+    return cfg;
+  }
 
   private SysLlmConfig requireExists(Long id) {
     SysLlmConfig cfg = mapper.selectById(id);

@@ -16,7 +16,7 @@ ENV TZ=Asia/Shanghai
 ENV CI=true
 
 # corepack 按 package.json 的 packageManager 字段激活对应 pnpm 版本
-RUN npm i -g corepack && corepack enable
+RUN npm i -g corepack && corepack enable && npm config set registry https://registry.npmmirror.com
 
 WORKDIR /app
 

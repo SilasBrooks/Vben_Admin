@@ -112,7 +112,7 @@ public class KbPipelineExecutor {
       return;
     }
     try {
-      EmbEndpoint endpoint = embeddingResolver.requireActive();
+      List<EmbEndpoint> chain = embeddingResolver.requireChain();
       boolean chunked = doc.getTotalChunks() != null && doc.getTotalChunks() > 0;
       int total;
       int processed;
@@ -125,7 +125,7 @@ public class KbPipelineExecutor {
         total = parseAndChunk(doc, content);
         processed = 0;
       }
-      embedAll(docId, endpoint, total, processed);
+      embedAll(docId, chain, total, processed);
       done(docId, total);
       log.info("知识库文档 {}（{}）处理完成：{} 块", docId, doc.getFileName(), total);
     } catch (Exception e) {
@@ -188,15 +188,24 @@ public class KbPipelineExecutor {
     return chunks.size();
   }
 
-  /** 批量向量化：每批回填向量并推进 processed_chunks/progress 断点 */
-  private void embedAll(Long docId, EmbEndpoint endpoint, int total, int processed) {
+  /**
+   * 批量向量化：每批回填向量并推进 processed_chunks/progress 断点。
+   *
+   * <p>主备切换：首个批次按主备链尝试（连接/认证/5xx 失败自动切下一个），
+   * 首批成功后整文档固定该端点——不同模型向量维度可能不同，
+   * 文档中途换模型会产生混维度块，破坏检索一致性。
+   */
+  private void embedAll(Long docId, List<EmbEndpoint> chain, int total, int processed) {
+    EmbEndpoint chosen = null;
     while (true) {
       List<KbChunk> pending = chunkMapper.selectPendingChunks(docId, EMBED_BATCH);
       if (pending.isEmpty()) {
         return;
       }
       List<String> texts = pending.stream().map(KbChunk::getContent).toList();
-      EmbeddingClient.EmbedResult result = embeddingClient.embed(endpoint, texts);
+      EmbeddingClient.EmbedChainResult result =
+          embeddingClient.embedChain(chosen == null ? chain : List.of(chosen), texts);
+      chosen = result.endpoint();
       for (int i = 0; i < pending.size(); i++) {
         chunkMapper.updateEmbedding(docId, pending.get(i).getSeq(),
             KbSearchService.toVectorString(result.vectors().get(i)));

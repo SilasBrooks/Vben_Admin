@@ -1,5 +1,15 @@
 <script lang="ts" setup>
-import { computed } from 'vue';
+import { computed, type Component } from 'vue';
+
+import {
+  Circle,
+  CircleAlert,
+  CircleCheckBig,
+  CircleSlash,
+  CircleX,
+  ListChecks,
+  LoaderCircle,
+} from '@vben/icons';
 
 import { $t } from '#/locales';
 
@@ -20,28 +30,33 @@ defineEmits<{
 /** 计划中是否含高危步骤（头部徽标） */
 const hasDanger = computed(() => props.plan.steps.some((s) => s.danger));
 
-/** 步骤状态图标 */
-function stepIcon(step: PlanStepState): string {
+/** 步骤状态图标（lucide 本地组件，executing 转圈） */
+function stepIcon(step: PlanStepState): Component {
   switch (step.status) {
     case 'cancelled': {
-      return '⏭';
+      return CircleSlash;
     }
     case 'done': {
-      return '✅';
+      return CircleCheckBig;
     }
     case 'error': {
-      return '❌';
+      return CircleX;
     }
     case 'executing': {
-      return '⏳';
+      return LoaderCircle;
     }
     case 'need_confirm': {
-      return '⚠️';
+      return CircleAlert;
     }
     default: {
-      return '·';
+      return Circle;
     }
   }
+}
+
+/** 步骤是否执行中（图标旋转态） */
+function isSpinning(step: PlanStepState): boolean {
+  return step.status === 'executing';
 }
 
 /** 步骤参数预览（对象形态才展开，异常字符串兜底） */
@@ -56,7 +71,10 @@ function stepArgsPreview(step: PlanStepState): Array<[string, string]> {
 <template>
   <div class="ai-plan">
     <div class="ai-plan__header">
-      <span class="ai-plan__title">🗂 {{ $t('ai.plan.title') }}</span>
+      <span class="ai-plan__title">
+        <ListChecks :size="14" />
+        {{ $t('ai.plan.title') }}
+      </span>
       <span v-if="hasDanger" class="ai-plan__danger-badge">{{
         $t('ai.plan.danger')
       }}</span>
@@ -71,7 +89,12 @@ function stepArgsPreview(step: PlanStepState): Array<[string, string]> {
         :class="`is-${step.status}`"
       >
         <div class="ai-plan__step-head">
-          <span class="ai-plan__step-icon">{{ stepIcon(step) }}</span>
+          <component
+            :is="stepIcon(step)"
+            :size="13"
+            class="ai-plan__step-icon"
+            :class="{ 'is-spinning': isSpinning(step) }"
+          />
           <span class="ai-plan__step-title">{{ step.title }}</span>
           <span v-if="step.danger" class="ai-plan__danger-badge">
             {{ $t('ai.plan.danger') }}
@@ -132,13 +155,13 @@ function stepArgsPreview(step: PlanStepState): Array<[string, string]> {
       v-else-if="plan.status === 'completed'"
       class="ai-plan__status ai-plan__status--ok"
     >
-      {{ $t('ai.plan.completed') }}
+      <CircleCheckBig :size="14" /> {{ $t('ai.plan.completed') }}
     </div>
     <div
       v-else-if="plan.status === 'failed'"
       class="ai-plan__status ai-plan__status--err"
     >
-      {{ $t('ai.plan.failed') }}
+      <CircleX :size="14" /> {{ $t('ai.plan.failed') }}
     </div>
     <div v-else-if="plan.status === 'cancelled'" class="ai-plan__status">
       {{ $t('ai.plan.cancelled') }}
@@ -163,6 +186,9 @@ function stepArgsPreview(step: PlanStepState): Array<[string, string]> {
   background: var(--el-fill-color, #fafafa);
 }
 .ai-plan__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   font-weight: 600;
 }
@@ -203,8 +229,29 @@ function stepArgsPreview(step: PlanStepState): Array<[string, string]> {
   gap: 6px;
 }
 .ai-plan__step-icon {
+  display: inline-flex;
   flex-shrink: 0;
-  font-size: 12px;
+  color: var(--el-text-color-placeholder, #c0c4cc);
+}
+.ai-plan__step.is-executing .ai-plan__step-icon {
+  color: var(--el-color-primary, #409eff);
+}
+.ai-plan__step.is-done .ai-plan__step-icon {
+  color: var(--el-color-success, #67c23a);
+}
+.ai-plan__step.is-error .ai-plan__step-icon {
+  color: var(--el-color-danger, #f56c6c);
+}
+.ai-plan__step.is-need_confirm .ai-plan__step-icon {
+  color: var(--el-color-warning, #e6a23c);
+}
+.ai-plan__step-icon.is-spinning {
+  animation: ai-plan-spin 0.7s linear infinite;
+}
+@keyframes ai-plan-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .ai-plan__step-title {
   font-size: 13px;
@@ -292,6 +339,9 @@ function stepArgsPreview(step: PlanStepState): Array<[string, string]> {
   background: var(--el-color-danger-light-3, #fab6b6);
 }
 .ai-plan__status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 8px 12px;
   font-size: 13px;
   color: var(--el-text-color-secondary, #909399);

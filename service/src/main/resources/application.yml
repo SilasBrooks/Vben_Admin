@@ -5,6 +5,11 @@ server:
     context-path: /api
 
 spring:
+  # 虚拟线程全局开启（JDK 21+）：Tomcat 请求线程与 @Async 一并虚拟化，
+  # 高并发 IO 密集场景（AI 流式、上传下载）不再受平台线程数约束
+  threads:
+    virtual:
+      enabled: true
   mail:
     host: ${SMTP_HOST:}
     port: ${SMTP_PORT:587}
@@ -49,6 +54,15 @@ mybatis-plus:
 # refresh token：httpOnly Cookie（名称与前端约定为 jwt），仅 /api/auth/refresh 使用
 # ---------------------------------------------------------------------------
 vben:
+  ai:
+    # AI 全局并发上限：同时进行的对话/计划 SSE 数，超限立即返回可读「繁忙」提示而非排队
+    # （多实例部署时整体上限 = 该值 × 实例数）
+    max-concurrent: 20
+  security:
+    # 数据加密密钥（AES-256）：Base64 编码 32 字节随机值，显式配置（环境变量 VBEN_DATA_KEY）优先
+    # 未设置时首次启动自动生成到用户主目录 ~/.vben/data-key 并复用（docker profile 缺省仍 fail-fast）
+    # 密钥文件务必安全备份（不进 git），丢失后库中已加密的 AI API Key 将无法解密
+    data-key: ${VBEN_DATA_KEY:}
   mail:
     from: ${SMTP_FROM:${SMTP_USERNAME:}}
   jwt:

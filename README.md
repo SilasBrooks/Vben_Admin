@@ -12,7 +12,7 @@
 - **JWT 双 Token + token 版本号即时失效**：accessToken 走响应体、refreshToken 走 httpOnly Cookie；改密/重置密码/禁用用户/强制下线通过 Redis 中的版本号让已签发 token 立即作废，兼顾无状态水平扩展与"服务端可控失效"
 - **安全邮箱找回密码**：已绑定时默认收起表单，点击「更换安全邮箱」后再填写；同屏填写邮箱、当前密码和验证码，验证码框右侧发送、独立按钮绑定；找回时校验图形验证码及已绑定邮箱验证码，Redis 原子防重放，重置后旧登录凭证失效，可复用现有邮箱 SMTP
 - **数据权限（行级）**：`@DataScope` 注解 + AOP 切面 + ThreadLocal 上下文，按部门/角色动态改写 SQL 过滤范围，支持"仅本人/本部门/本部门及以下/自定义"多种粒度
-- **AI 智能助手**：DeepSeek 流式 SSE + 工具调用（Function Call）Agent 编排——查询类工具自动执行回喂，写操作类工具生成确认卡片、用户确认后才落库；服务端按权限码双重校验；会话支持按轮截断 + 滚动摘要 + 本地持久化；回复以 Markdown 渲染（XSS 双重防线），代码块带语言标签 / 一键复制 / 长代码折叠，流式输出尊重用户滚动位置
+- **AI 智能助手**：DeepSeek 流式 SSE + 工具调用（Function Call）Agent 编排——查询类工具自动执行回喂，写操作类工具生成确认卡片、用户确认后才落库；服务端按权限码双重校验；会话支持按轮截断 + 滚动摘要 + 本地持久化；回复以 Markdown 渲染（XSS 双重防线），代码块带语言标签 / 一键复制 / 长代码折叠，流式输出尊重用户滚动位置；**生产化运行时**——SSE 工作任务跑在虚拟线程上、全局 AI 并发上限（超限立即返回可读「繁忙」提示）、LLM/Embedding 主备自动切换（主配置连接/认证/5xx 失败按创建顺序切备选各重试一次）、Embedding 查询向量 Redis 缓存（换模型自动隔离）、SSE 响应携带反代兼容头
 - **知识库 RAG（pgvector 向量检索）**：md/txt/pdf/docx 文档上传后异步切块（Markdown 标题感知 + 重叠滑动窗口）→ Embedding 向量化落库，支持**大文件分片上传**（200MB 上限：分片前纯前端增量计算 SHA-256 → init 幂等领号 / **秒传**（同内容文件零上传直入库）/ 并发 3 路分片单片重试 / complete 服务端哈希完整性校验；失败保留会话断点续传）；PDF（PDFBox 按页）与 Word（POI 按段落）服务端文本解析，扫描件/损坏文件给出可读失败原因；管道按阶段持久化进度（解析→切块→向量化，逐批落 processed_chunks 断点），失败可从断点重试、服务重启自动恢复标注，处理中文档的半成品块不可被检索污染；AI 对话自动检索知识库并引用出处（文件名 + 命中片段 + 相似度），溯源卡片可一键**「查看原文」**——按块预览文档正文并滚动定位高亮引用块；独立检索测试弹窗可视调参 topK，检索为 pgvector 与 PG 全文双通道 RRF 融合排序；Embedding 模型与对话模型同款可插拔管理（标准 OpenAI 协议 + 火山方舟多模态 vision 双协议风格、连通测试回传维度、全局唯一激活）
 - **Claude 式 Agent Skills**：SKILL.md 能力包（name/描述/正文 ≤ 8000 字符）支持在线维护与 **zip 目录包上传**（对齐 Claude 官方格式 `skill-name/SKILL.md + references/`，上传即解析 frontmatter 建技能、原包归档可下载），对话注入轻量技能清单（渐进式披露），AI 按需调用 `activate_skill` 加载正文、`load_skill_file` 读取包内参考文件（三级披露）——新增技能零代码、即时生效；内置 3 个示例技能（公告撰写 / 会话排障 / 会议纪要）
 - **声明式操作审计**：`@OperLog` 注解 + 切面自动记录操作人/入参/结果/耗时/IP，密码字段自动脱敏，异步落库不影响主流程
@@ -27,7 +27,7 @@
 | 数据库 | PostgreSQL 18（开发，Docker）、MySQL（生产就绪，`schema-mysql.sql`） |
 | 缓存/会话 | Redis 7+（Docker）：验证码、登录锁定、限流窗口、token 版本号、在线会话、鉴权权限快照、WebSocket 推送跨实例广播（集中式状态，重启不丢、多实例共享） |
 | 前端 | Vue 3、Vite、Element Plus、Pinia、Vue Router、Vben Admin 5.7 monorepo（pnpm + turbo） |
-| AI | LLM 可插拔：模型配置页管理多厂商（OpenAI 兼容协议，SSE 流式 + Function Call），全局唯一激活；yml `DEEPSEEK_API_KEY` 兜底 |
+| AI | LLM 可插拔：模型配置页管理多厂商（OpenAI 兼容协议，SSE 流式 + Function Call），主/备语义（激活为主、其余启用为备，主失败自动切换）；yml `DEEPSEEK_API_KEY` 兜底；API Key AES-GCM 加密入库（密钥走环境变量） |
 
 ## 功能清单
 
@@ -51,9 +51,9 @@
 | 国际化 | 前端中英双语（`zh-CN` / `en-US`）：认证、系统管理、监控、文件、仪表盘、个人中心、AI 助手全量文案走 vue-i18n 语言包（`apps/web-ele/src/locales/langs/`），头部一键切换、刷新持久；侧边栏菜单标题（数据库存 i18n key）随语言同步切换；后端错误消息同步双语——前端每请求携带 `Accept-Language`，后端 BizException/校验注解/幂等限流/401 均按请求语言返回（`messages.properties` 中文兜底 + `messages_en_US.properties`，约 120 条消息 key） |
 | API 文档 | springdoc 自动生成 OpenAPI 3 + Swagger UI（`/api/swagger-ui/index.html`，dev 开启 / prod 关闭） |
 | AI 助手 | 真 Agent（plan-and-execute）：**27 个内置工具注解自动注册**（Service 方法标 `@AiAgentTool` 即成为 AI 工具，零 switch 适配），工具按登录用户权限码**动态可见可调**；AI 自主多步规划——多写操作任务先产出执行计划（目标+步骤+理由），前端计划卡确认后 SSE 步骤流顺序执行（等待/执行中/成功/失败实时反馈）；高危操作（删除用户/角色/部门、重置密码、强退、菜单授权）计划卡单独标红 + 执行前**二次确认弹框**，服务端 Redis 暂存 10 分钟；任一步失败即终止、每步执行前再校验权限；单写操作仍走轻量确认卡；知识库命中回答自动附**引用溯源卡片**（文档名/块序/融合分，点击展开原文摘要，带 docId 时可「查看原文」——弹窗按块预览并滚动定位高亮引用块；存量消息无 docId 自动隐藏入口） |
-| 模型配置 | AI 底层模型可插拔（AI 平台 → 模型配置）：自定义添加任意 OpenAI 兼容协议模型（DeepSeek / Qwen / Kimi / GLM / Ollama / one-api 等），可配接口地址、API Key（明文入库、接口回显脱敏、编辑留空不修改）、模型名、温度 / 最大 token / 超时；一键连通测试（非流式 ping 返回耗时与回显）；全局唯一激活——AI 助手对话与摘要的底层模型即时切换，无需重启；未配置激活模型时回退 yml `DEEPSEEK_API_KEY` 兜底；**LLM 流式调用自动采集用量**——请求携带 `stream_options.include_usage`，响应尾帧 usage 分片（choices 为空数组）触发回调落库 `sys_llm_call_log`（scene=chat/summarize、model、prompt/completion/total tokens、单请求耗时），无 usage 分片时 token 记空仅计调用次数，落库失败仅 log.warn 不影响对话 |
+| 模型配置 | AI 底层模型可插拔（AI 平台 → 模型配置）：自定义添加任意 OpenAI 兼容协议模型（DeepSeek / Qwen / Kimi / GLM / Ollama / one-api 等），可配接口地址、API Key（AES-GCM 加密入库、接口回显脱敏、编辑留空不修改）、模型名、温度 / 最大 token / 超时；一键连通测试（非流式 ping 返回耗时与回显）；**主/备语义**——激活配置为主配置、其余已启用配置按创建顺序自动成为备选链（列表主/备标记），主配置连接/认证/5xx 失败时自动切换下一备选各重试一次，切换无感知并记录日志，即时生效无需重启；未配置激活模型时回退 yml `DEEPSEEK_API_KEY` 兜底（备选链全部失败不回退兜底，返回可读错误）；**LLM 流式调用自动采集用量**——请求携带 `stream_options.include_usage`，响应尾帧 usage 分片（choices 为空数组）触发回调落库 `sys_llm_call_log`（scene=chat/summarize、model、prompt/completion/total tokens、单请求耗时），无 usage 分片时 token 记空仅计调用次数，落库失败仅 log.warn 不影响对话 |
 | 知识库 | RAG 混合检索问答（AI 平台 → 知识库）：md/txt/pdf/docx 上传，≤10MB 单请求、>10MB 自动分片（200MB 上限，SHA-256 秒传/断点续传/完整性校验）；异步管线切块（Markdown 标题归组 + 段落聚合 + 硬切重叠）→ Embedding 向量化 → 阶段进度可观测（处理中/完成/失败含原因，断点重试）；**混合检索**——pgvector 余弦与 PG 全文检索（应用侧中文滑动 bigram 分词 + tsvector GIN 索引，零扩展依赖）双通道 RRF 融合排序，检索测试弹窗标注命中通道与融合分；独立「检索测试」弹窗按 query + topK（1-10）预览命中；上传走幂等防重 + 权限码 `Kb:Doc:*` |
-| Embedding 配置 | 向量模型可插拔（AI 平台 → Embedding 配置）：任意 OpenAI 兼容 `/v1/embeddings` 接口，协议风格可选「标准 OpenAI」或「方舟多模态」（火山方舟 doubao-embedding-vision 系列走 `/embeddings/multimodal`），连通测试自动回填向量维度；全局唯一激活——知识库摄取与检索共用；切换不同维度的模型后需重建知识库向量（见注意事项） |
+| Embedding 配置 | 向量模型可插拔（AI 平台 → Embedding 配置）：任意 OpenAI 兼容 `/v1/embeddings` 接口，协议风格可选「标准 OpenAI」或「方舟多模态」（火山方舟 doubao-embedding-vision 系列走 `/embeddings/multimodal`），连通测试自动回填向量维度；**主/备语义与 Key 加密**同模型配置——主配置向量化失败自动切换备选；**查询向量 Redis 缓存**——检索与 AI 工具的查询向量按模型绑定缓存 7 天（命中跳过上游调用，换模型/主备切换自动隔离），文档块向量不入缓存；切换不同维度的模型后需重建知识库向量（见注意事项） |
 | AI 技能 | Claude 式 Agent Skills（AI 平台 → AI 技能）：SKILL.md 能力包在线维护（name 小写字母数字连字符、描述 ≤ 300、正文 ≤ 8000）+ zip 技能包上传（对齐 Claude 官方目录格式：`SKILL.md` frontmatter 自动解析建技能，references/assets 随包归档；zip 安全三道闸——路径穿越拒绝、条目 ≤ 200 / 解压总量 ≤ 20MB、SKILL.md 唯一定位），带包技能可浏览与下载包内文件/原包；启用技能（上限 20 个）注入对话系统提示——AI 先看清单再按需 `activate_skill` 加载全文、`load_skill_file` 读取包内参考文件（三级渐进式披露）；内置技能只读保护，新增/修改即时生效无需重启 |
 | 一键部署 | Docker Compose 编排（PG + Redis + 后端 + 前端 nginx 同源反代）：本地构建或 GHCR 免构建拉取均可，docker profile 自动建库、安全开关默认关闭，后端镜像分层 + JVM 容器内存约束 |
 | CI | GitHub Actions 双流水线：后端 `mvn test`（幂等切面/IP 工具等单测）+ 前端 `pnpm build`，push/PR 自动执行；push 到 gy/master 且测试全绿后自动构建双镜像发布 GHCR |
@@ -110,6 +110,14 @@ docker run -d --name vben-redis -p 6379:6379 -v vben-redis-data:/data redis:7-al
 
 #### 2. 启动后端（端口 8080）
 
+> **数据加密密钥零配置**：AI 的 API Key 以 AES-GCM 加密入库，密钥优先取环境变量 `VBEN_DATA_KEY`；未设置时首次启动自动生成到用户主目录 `~/.vben/data-key` 并复用（新 clone 开箱即跑，无需安装 openssl）。需要显式指定（跨机迁移/多环境隔离）时仍可手动生成：
+> ```bash
+> # 生成 32 字节随机密钥（Base64），并写入用户环境变量
+> openssl rand -base64 32
+> setx VBEN_DATA_KEY "<生成的值>"    # setx 后必须重开终端才生效
+> ```
+> docker 部署必须显式设置该环境变量（容器内不自动生成，未设置启动 fail-fast）；`~/.vben/data-key` 与环境变量密钥均务必安全备份，丢失后库中已加密 Key 需重新录入，详见 [docs/data-key-backup.md](docs/data-key-backup.md)。
+
 ```bash
 mvn spring-boot:run -f service/pom.xml
 ```
@@ -142,7 +150,9 @@ pnpm dev
 - **高危操作双保险**：删除用户/角色/部门、重置密码、强退、菜单授权标记 `danger=true`——计划卡单独标红，执行到该步时服务端暂停（Redis 暂存 10 分钟），用户二次确认后才继续
 - **两档轻量路径**：单写操作仍走确认卡片；纯查询自动执行并把真实数据回喂模型
 - **上下文记忆**：最近 50 条消息按完整轮次截断（不会切断工具调用配对），更早轮次由大模型滚动摘要为"此前对话摘要"注入；会话按用户隔离持久化在浏览器本地，刷新不丢
+- **思考过程与平滑流式**：思考型模型（豆包 Seed / DeepSeek-R1 / GLM / Qwen thinking 等）的 `reasoning_content` 经 SSE `reasoning` 事件透传，前端可折叠思考面板实时流式展示（思考中流光 + 计时，正文开始后自动收起为「已深度思考（用时 Ns）」可回看）；正文与思考文本按积压自适应的打字机节奏逐字平滑揭示；发送消息立即滚动到底，上翻阅读不被拉回并出现「回到底部」悬浮按钮
 - **数据安全**：查询结果字段裁剪（不含密码等敏感字段）；写操作复用既有业务层校验与自动填充
+- **生产化运行时**：SSE 工作任务跑在虚拟线程上（`spring.threads.virtual.enabled=true`），全局并发上限 `vben.ai.max-concurrent`（默认 20）用信号量约束同时进行的对话/计划数，超限立即返回可读「繁忙」提示而非无限排队；LLM/Embedding 主备自动切换（仅连接/认证/上游 5xx 失败切备选各重试一次，流内失败不重试避免内容重复）；Embedding 查询向量 Redis 缓存（key 绑定实际模型，TTL 7 天）；SSE 响应携带 `X-Accel-Buffering: no` + `Cache-Control: no-cache` 反代兼容头
 
 ## 目录结构
 
@@ -172,13 +182,15 @@ pnpm dev
 - **AI 用量统计（存量库升级）**：手工执行 `service/src/main/resources/db/upgrade-20261013-llm-usage-postgres.sql`（幂等建表 `sys_llm_call_log` + create_time 索引，无菜单/权限码变更，开发库启动自动建表）；LLM 流式调用自动记录用量（scene/model/tokens/耗时），仪表盘工作台/分析页展示 AI Token 用量趋势与模型分布，`GET /dashboard/summary` 的 `aiUsage` 块登录即可读取。
 - **Embedding 维度一致性**：向量列按激活模型维度写入，pgvector `vector` 列不固定维度（检索时校验查询向量与库内向量维度一致，不一致报错提示重建）。**切换不同维度的 Embedding 模型后需删除并重新上传知识库文档**，否则检索失败；建议选定模型后再批量导入。
 - **火山方舟 Embedding 协议选型**：方舟 doubao-embedding-vision 系列（如 `doubao-embedding-vision-251215`）须选「方舟多模态」协议（走 `/embeddings/multimodal`，多条文本会合成一个向量，系统按单条请求自动适配）；文本版 embedding（`doubao-embedding-text-*` / `large-text-*`）官方已停止新增开通、直调报 NotFound，vision 系列为官方替代。其余服务商一律选「标准 OpenAI」协议。
+- **AI 并发与网关超时**：全局 AI 并发上限 `vben.ai.max-concurrent`（默认 20）为**单实例**语义，多实例部署时整体上限 = 该值 × 实例数；反代部署时网关空闲超时必须大于后端 SSE 超时（120 秒），否则长思考轮次会被网关提前掐断（响应已携带 `X-Accel-Buffering: no` 禁用 nginx 缓冲）
+- **数据加密密钥（VBEN_DATA_KEY）**：AI 的 API Key 以 AES-GCM 加密入库（`enc:` 前缀），密钥优先取环境变量 `VBEN_DATA_KEY`（Base64 编码 32 字节），未设置时首次启动自动生成并持久化到用户主目录 `~/.vben/data-key`（docker 部署例外：未显式配置启动 fail-fast，容器内不自动生成）；密钥文件与环境变量值务必安全备份且不进 git——丢失后库中已加密 Key 将无法解密（需重新录入）。存量明文 Key 在启动时自动加密迁移（幂等可重跑，日志输出迁移行数）
 - **邮件发送排查**：服务商明确返回收件账号不存在时，页面提示「邮箱不存在，请检查邮箱地址后重新发送」；其他错误区分 SMTP 认证失败、连接失败、响应超时、TLS 失败、收件地址被拒绝及服务商拒绝发送。后端 `Recovery email delivery failed` 日志只记录错误分类、异常类型和可用的 SMTP 状态码，不记录邮箱、授权码、正文或验证码。
 - **集成测试**：常规 `mvn test` 不依赖本地数据库。显式设置 `RECOVERY_INTEGRATION_TEST=true` 可在本地开发 PostgreSQL/Redis 上验证真实 HTTP 绑定、找回、旧令牌失效和 Lua 验证码并发消费；邮件投递器被替换为测试实现，临时账号自动清理，不向真实邮箱发信。
 
 ### 安全红线（部署/公开前必做）
 
 1. **更换 JWT 密钥**：`application.yml` 中 `vben.jwt.*-token-secret` 是占位值，生产必须替换为至少 32 字节随机串，且 access/refresh 使用不同密钥
-2. **大模型 Key 安全**：优先在「模型配置」页添加模型（Key 明文入库、接口回显脱敏，生产库请做好访问控制）；yml 兜底 Key 只走环境变量（`${DEEPSEEK_API_KEY:}`，无默认值），本地启动需 `setx DEEPSEEK_API_KEY "<你的Key>"` 后重开终端；**历史提交中出现过旧 Key，公开仓库前必须到 DeepSeek 控制台作废**
+2. **大模型 Key 安全**：优先在「模型配置」页添加模型（Key AES-GCM 加密入库、接口回显脱敏、编辑留空不修改；密钥自动生成至 `~/.vben/data-key`，docker 部署需显式注入 `VBEN_DATA_KEY` 并安全备份，见注意事项）；yml 兜底 Key 只走环境变量（`${DEEPSEEK_API_KEY:}`，无默认值），本地启动需 `setx DEEPSEEK_API_KEY "<你的Key>"` 后重开终端；**历史提交中出现过旧 Key，公开仓库前必须到 DeepSeek 控制台作废**
 3. **修改默认账号密码**：vben / stockAdmin 等种子账号仅用于演示
 4. 数据库密码、Cookie 安全策略（`same-site`/`secure`）按部署形态调整：本地 http 用 `Lax + false`，https 跨域部署用 `None + true`
 5. 生产配置切 `application-prod.yml`（MySQL），关闭 MyBatis-Plus SQL 控制台打印；prod 已自动关闭 API 文档端点
@@ -198,11 +210,12 @@ pnpm dev
 ### 生产部署 Checklist
 
 - [ ] 更换 JWT 密钥、数据库密码、所有默认账号密码
-- [ ] 在「模型配置」页添加并激活模型，或注入 `DEEPSEEK_API_KEY` 环境变量兜底（yml 无默认值）；作废历史提交中暴露过的旧 Key
+- [ ] 显式注入 `VBEN_DATA_KEY` 环境变量（`openssl rand -base64 32`，安全备份不进 git）——docker 部署未配置时后端启动直接失败（容器内不自动生成）；确认模型配置 API Key 已加密（库中为 `enc:` 前缀）
+- [ ] 在「模型配置」页添加并激活模型（建议再启用一条备选配置，主配置故障自动切换），或注入 `DEEPSEEK_API_KEY` 环境变量兜底（yml 无默认值）；作废历史提交中暴露过的旧 Key
 - [ ] 确认 `vben.captcha.echo-enabled` 为 false（prod 默认关闭，勿在 prod 开启验证码回显）
 - [ ] 数据库以 PostgreSQL 为准（`schema-postgres.sql`）；`application-prod.yml` 中的 MySQL 配置仅为预留，未经验证，生产部署请改写为 PostgreSQL 或先完成验证
 - [ ] 演示/交付环境可直接用根目录 `docker compose up -d`（docker profile：PostgreSQL 自动建库 + 安全开关关闭）；生产公网部署请另行评估并更换全部演示默认值（PG 密码可用 `POSTGRES_PASSWORD` 覆盖）
-- [ ] 前端 `pnpm build:ele` 产物走 nginx（构建产出 .gz/.br 预压缩文件，nginx 配置已开 `gzip_static` 直接发送），`/api` 反代到 8080
+- [ ] 前端 `pnpm build:ele` 产物走 nginx（构建产出 .gz/.br 预压缩文件，nginx 配置已开 `gzip_static` 直接发送），`/api` 反代到 8080；确认 nginx 对 SSE 未开启缓冲（响应已带 `X-Accel-Buffering: no`）且网关空闲超时 > 120 秒
 - [ ] Cookie `same-site=None + secure=true`
 - [ ] 关闭 SQL 日志与 debug 级别日志
 

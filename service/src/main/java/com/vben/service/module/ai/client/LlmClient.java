@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
  * LLM 流式对话客户端（OpenAI 兼容协议 /v1/chat/completions）。
  *
  * <p>使用 JDK 内置 HttpClient，零新增依赖；端点由 {@link ActiveLlmResolver}
- * 在每轮对话开始时解析（激活配置优先，yml 兜底），Key 只在本类随请求头发送。
+ * 在每轮对话开始时解析为主备链（主=激活配置，备=其余启用配置），Key 只在本类随请求头发送。
  * SSE 分片在此层解析并聚合：content 逐字回调，tool_calls 按 index 拼齐
  * arguments 分片后整体回调，上层不感知流式分片细节。
  */
@@ -60,6 +60,11 @@ public class LlmClient {
   /**
    * 发起一轮流式对话（端点整轮固定：多轮工具调用不中途换模型）。
    *
+   * <p>主备链：按 {@link ActiveLlmResolver#resolveChain()} 顺序尝试，仅连接失败/
+   * 认证失败/上游 5xx 切换下一个备选各重试一次；一旦某配置连接成功（进入流解析），
+   * 本次调用固定使用该端点，流内失败不再切换（避免已下发内容重复）。全部失败时
+   * 抛出主配置的原始异常；不静默回退任何兜底配置。
+   *
    * @param messages  完整对话历史（调用方负责维护）
    * @param tools     本轮可用工具定义（OpenAI tools schema），空列表表示纯对话
    * @param handler   文本/工具回调
@@ -67,11 +72,54 @@ public class LlmClient {
    */
   public void streamChat(List<DeepMessage> messages, List<Map<String, Object>> tools,
                          StreamHandler handler, CancelToken cancel) {
-    LlmEndpoint endpoint = resolver.resolve();
-    if (!endpoint.hasKey()) {
-      throw new AiUpstreamException("AI 服务未配置 API Key，请在「系统管理-模型配置」添加并激活");
+    List<LlmEndpoint> chain = resolver.resolveChain();
+    long startMs = System.currentTimeMillis();
+    AiUpstreamException primaryFailure = null;
+    HttpResponse<java.util.stream.Stream<String>> response = null;
+    LlmEndpoint chosen = null;
+    for (int i = 0; i < chain.size(); i++) {
+      LlmEndpoint endpoint = chain.get(i);
+      boolean last = i == chain.size() - 1;
+      try {
+        if (!endpoint.hasKey()) {
+          throw new AiUpstreamException("AI 服务未配置 API Key，请在「系统管理-模型配置」添加并激活");
+        }
+        response = connect(endpoint, messages, tools, cancel);
+        chosen = endpoint;
+        if (i > 0) {
+          log.warn("LLM 主备切换生效：本次对话改用备选配置（model={}）", endpoint.model());
+        }
+        break;
+      } catch (AiStreamCancelledException e) {
+        throw e;
+      } catch (AiUpstreamException e) {
+        // 业务类失败（OTHER）或已是最后一个配置：不再切换
+        if (!e.isSwitchable() || last) {
+          throw primaryFailure != null ? primaryFailure : e;
+        }
+        if (primaryFailure == null) {
+          primaryFailure = e;
+        }
+        log.warn("LLM 主备切换：配置[{}]调用失败（{}），自动切换下一备选", endpoint.model(),
+            e.getMessage());
+      }
     }
+    if (chosen == null || response == null) {
+      // 防御兜底：resolveChain 恒非空且最后一个失败必抛，理论不可达
+      throw primaryFailure != null ? primaryFailure
+          : new AiUpstreamException("AI 服务暂时不可用，请稍后重试");
+    }
+    parseSse(response, handler, cancel, chosen.model(), startMs);
+  }
 
+  /**
+   * 连接上游并完成状态码检查（主备切换判定区间：连接失败/认证失败/5xx）。
+   * 一旦返回 200 响应，后续流解析失败不再参与切换。
+   */
+  private HttpResponse<java.util.stream.Stream<String>> connect(LlmEndpoint endpoint,
+                                                                List<DeepMessage> messages,
+                                                                List<Map<String, Object>> tools,
+                                                                CancelToken cancel) {
     String requestBody;
     try {
       // stream_options.include_usage：要求上游在流末尾返回 usage 分片（OpenAI 兼容协议标准字段）
@@ -90,17 +138,16 @@ public class LlmClient {
         .POST(HttpRequest.BodyPublishers.ofString(requestBody))
         .build();
 
-    long startMs = System.currentTimeMillis();
     HttpResponse<java.util.stream.Stream<String>> response;
     try {
       response = httpClient.send(request, HttpResponse.BodyHandlers.ofLines());
     } catch (HttpTimeoutException e) {
-      throw new AiUpstreamException("AI 服务响应超时，请稍后重试", e);
+      throw AiUpstreamException.connection("AI 服务响应超时，请稍后重试", e);
     } catch (Exception e) {
       if (cancel.isCancelled() || Thread.currentThread().isInterrupted()) {
         throw new AiStreamCancelledException();
       }
-      throw new AiUpstreamException("AI 服务暂时不可用，请稍后重试", e);
+      throw AiUpstreamException.connection("AI 服务暂时不可用，请稍后重试", e);
     }
 
     if (response.statusCode() != 200) {
@@ -108,10 +155,17 @@ public class LlmClient {
       try (var lines = response.body()) {
         errorBody = lines.reduce("", (a, b) -> a + b);
       }
-      throw new AiUpstreamException(mapHttpError(response.statusCode(), errorBody));
+      int status = response.statusCode();
+      String message = mapHttpError(status, errorBody);
+      if (status == 401 || status == 402 || status == 403) {
+        throw AiUpstreamException.auth(message);
+      }
+      if (status >= 500) {
+        throw AiUpstreamException.server(message);
+      }
+      throw new AiUpstreamException(message);
     }
-
-    parseSse(response, handler, cancel, endpoint.model(), startMs);
+    return response;
   }
 
   /**
@@ -206,6 +260,15 @@ public class LlmClient {
             return;
           }
           JsonNode delta = choice.path("delta");
+
+          // 思考内容片段（DeepSeek/GLM/Qwen 用 reasoning_content，OpenRouter 系用 reasoning）
+          String reasoning = delta.path("reasoning_content").asText(null);
+          if (reasoning == null || reasoning.isEmpty()) {
+            reasoning = delta.path("reasoning").asText(null);
+          }
+          if (reasoning != null && !reasoning.isEmpty()) {
+            handler.onReasoning(reasoning);
+          }
 
           // 正文片段
           String text = delta.path("content").asText(null);

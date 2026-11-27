@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.vben.service.common.BizException;
+import com.vben.service.module.ai.common.AiKeyCipher;
 import com.vben.service.module.ai.emb.mapper.SysEmbeddingConfigMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -17,8 +18,9 @@ import java.util.Map;
 /**
  * Embedding 模型配置服务：CRUD + 全局唯一激活 + 连通测试（实测维度回填）。
  *
- * <p>安全约定与对话模型配置一致：api_key 明文入库（内网），出参一律经
- * {@link #maskKey} 脱敏；编辑时 key 传空表示保持不变；激活中的配置禁止删除。
+ * <p>安全约定与对话模型配置一致：api_key 以 AES-GCM 密文入库（{@code enc:} 前缀，
+ * 见 {@link AiKeyCipher}），出参一律基于解密原文经 {@link #maskKey} 脱敏；
+ * 编辑时 key 传空表示保持不变；激活中的配置禁止删除。
  */
 @Service
 @RequiredArgsConstructor
@@ -26,14 +28,15 @@ public class SysEmbeddingConfigService {
 
   private final SysEmbeddingConfigMapper mapper;
   private final EmbeddingClient embeddingClient;
+  private final AiKeyCipher cipher;
 
-  /** 列表回显项（api_key 已脱敏） */
+  /** 列表回显项（api_key 已基于解密原文脱敏） */
   public record Item(Long id, String name, String baseUrl, String apiKey, String model,
                      String protocol, Integer dimension, Integer timeoutSeconds, Integer enabled,
                      Integer isActive, String remark, String createTime) {
 
-    static Item from(SysEmbeddingConfig c) {
-      return new Item(c.getId(), c.getName(), c.getBaseUrl(), maskKey(c.getApiKey()),
+    static Item from(SysEmbeddingConfig c, String maskedKey) {
+      return new Item(c.getId(), c.getName(), c.getBaseUrl(), maskedKey,
           c.getModel(), normalizeProtocol(c.getProtocol()), c.getDimension(), c.getTimeoutSeconds(),
           c.getEnabled(), c.getIsActive(), c.getRemark(),
           c.getCreateTime() == null ? null : c.getCreateTime().toString().split("\\.")[0]);
@@ -48,10 +51,10 @@ public class SysEmbeddingConfigService {
     }
     q.orderByDesc("is_active").orderByDesc("create_time");
     IPage<SysEmbeddingConfig> page = mapper.selectPage(new Page<>(pageNo, pageSize), q);
-    return page.convert(Item::from);
+    return page.convert(this::toItem);
   }
 
-  /** 新增：名称唯一；base_url 去末尾斜杠；协议归一化 */
+  /** 新增：名称唯一；base_url 去末尾斜杠；协议归一化；Key 加密入库 */
   public Item create(SysEmbeddingConfig cfg) {
     validate(cfg);
     cfg.setBaseUrl(stripTrailingSlash(cfg.getBaseUrl()));
@@ -61,12 +64,13 @@ public class SysEmbeddingConfigService {
     if (cfg.getApiKey() == null) {
       cfg.setApiKey("");
     }
+    cfg.setApiKey(cipher.encrypt(cfg.getApiKey()));
     requireNameFree(cfg.getName(), null);
     mapper.insert(cfg);
-    return Item.from(mapper.selectById(cfg.getId()));
+    return toItem(mapper.selectById(cfg.getId()));
   }
 
-  /** 更新：apiKey 传空=保持不变；维度由连通测试回填，本接口不改 */
+  /** 更新：apiKey 传空=保持不变（新 Key 加密入库）；维度由连通测试回填，本接口不改 */
   public Item update(Long id, SysEmbeddingConfig patch) {
     SysEmbeddingConfig exists = requireExists(id);
     validate(patch);
@@ -83,12 +87,12 @@ public class SysEmbeddingConfigService {
     exists.setRemark(patch.getRemark());
     // key 传空=不修改（回显是脱敏值，客户端无法回传原文）
     if (StringUtils.hasText(patch.getApiKey())) {
-      exists.setApiKey(patch.getApiKey());
+      exists.setApiKey(cipher.encrypt(patch.getApiKey()));
     }
     // 模型/地址变更后旧维度失效
     exists.setDimension(null);
     mapper.updateById(exists);
-    return Item.from(mapper.selectById(id));
+    return toItem(mapper.selectById(id));
   }
 
   /** 删除：激活中的配置禁止删除 */
@@ -113,17 +117,19 @@ public class SysEmbeddingConfigService {
   }
 
   /**
-   * 连通测试：真实向量化一条样本文本，返回维度与耗时，并把实测维度回填到配置。
+   * 连通测试：真实向量化一条样本文本，返回维度与耗时，并把实测维度回填到配置
+   * （Key 解密后使用，透明）。
    */
   public Map<String, Object> ping(Long id) {
     SysEmbeddingConfig cfg = requireExists(id);
-    EmbEndpoint endpoint = EmbEndpoint.from(cfg);
+    EmbEndpoint endpoint = EmbEndpoint.from(withPlainKey(cfg));
     long start = System.currentTimeMillis();
     float[] vector = embeddingClient.embedOne(endpoint, "连通测试");
     long elapsed = System.currentTimeMillis() - start;
 
-    cfg.setDimension(vector.length);
-    mapper.updateById(cfg);
+    // 只回填实测维度（UpdateWrapper 定向更新，不触碰 api_key 列）
+    mapper.update(null, new UpdateWrapper<SysEmbeddingConfig>()
+        .eq("id", id).set("dimension", vector.length));
 
     Map<String, Object> data = new LinkedHashMap<>();
     data.put("ok", true);
@@ -133,6 +139,21 @@ public class SysEmbeddingConfigService {
   }
 
   // ------------------------------------------------------------------
+
+  /** 实体 → 回显项：Key 解密后脱敏（库中为 enc: 密文，存量明文透明兼容） */
+  private Item toItem(SysEmbeddingConfig c) {
+    return Item.from(c, maskKey(cipher.decrypt(c.getApiKey())));
+  }
+
+  /** 实体 → 调用端点：Key 解密为原文（仅本方法内存内，不落日志不落库） */
+  private EmbEndpoint endpointOf(SysEmbeddingConfig cfg) {
+    return EmbEndpoint.from(withPlainKey(cfg));
+  }
+
+  private SysEmbeddingConfig withPlainKey(SysEmbeddingConfig cfg) {
+    cfg.setApiKey(cipher.decrypt(cfg.getApiKey()));
+    return cfg;
+  }
 
   private SysEmbeddingConfig requireExists(Long id) {
     SysEmbeddingConfig cfg = mapper.selectById(id);

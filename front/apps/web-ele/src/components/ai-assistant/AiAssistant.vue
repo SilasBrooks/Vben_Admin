@@ -1,22 +1,31 @@
 <script lang="ts" setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
-import { createIconifyIcon } from '@vben/icons';
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpenText,
+  ChevronDown,
+  CircleCheckBig,
+  CircleX,
+  ClipboardList,
+  ExternalLink,
+  Maximize,
+  Minimize,
+  Square,
+  Trash2,
+  X,
+} from '@vben/icons';
 import { useVbenModal } from '@vben/common-ui';
 
 import { $t } from '#/locales';
 
 import { useAiChat, type AiChatMessage } from './use-ai-chat';
 import MarkdownContent from './MarkdownContent.vue';
+import ThinkingPanel from './ThinkingPanel.vue';
 import PlanCard from './PlanCard.vue';
 import CitationDocPreview from './CitationDocPreview.vue';
 import { formatCardArgs } from './tool-labels';
-
-// 图标（lucide 集）
-const TrashIcon = createIconifyIcon('lucide:trash-2');
-const CloseIcon = createIconifyIcon('lucide:x');
-const SendIcon = createIconifyIcon('lucide:arrow-up');
-const StopIcon = createIconifyIcon('lucide:square');
 
 // 溯源卡片「查看原文」弹窗（docId+seq 定位到引用块）
 const [DocPreviewModal, docPreviewApi] = useVbenModal({
@@ -54,6 +63,7 @@ function isBlankAssistant(msg: AiChatMessage): boolean {
   return (
     msg.role === 'assistant' &&
     !msg.content &&
+    !msg.reasoning &&
     !msg.isError &&
     !msg.streaming &&
     !msg.thinking &&
@@ -73,6 +83,11 @@ function toggleCitation(msgId: number, idx: number) {
     expandedCitations.value.add(key);
   }
   expandedCitations.value = new Set(expandedCitations.value);
+}
+
+/** 思考面板展开态切换：写显式状态覆盖默认（思考中展开/结束收起），随消息持久化 */
+function toggleThinking(msg: AiChatMessage) {
+  msg.thinkExpanded = !(msg.thinkExpanded ?? msg.thinking);
 }
 
 // 计时驱动：loading 期间每秒刷新一次，驱动「已处理 Ns」更新
@@ -95,6 +110,10 @@ watch(
 );
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer);
+  if (resizeObserver) {
+    resizeObserver.disconnect();
+    resizeObserver = null;
+  }
 });
 
 function formatElapsed(start?: number): string {
@@ -119,21 +138,38 @@ function toggle() {
   }
 }
 
-// ===== 对话层定位：跟随球，默认左侧，空间不足依次换右/上/下 =====
-const PANEL_W = 400;
+// ===== 对话层定位：默认按悬浮球锚点排布（球固定右下角），可被用户拖走 =====
+const PANEL_W = 440;
 const PANEL_GAP = 12;
+const FAB_SIZE = 56;
+const FAB_MARGIN = 24;
+/** 面板默认最大高度（也是可缩小的下限：默认尺寸即最小） */
+function defaultPanelHeight(): number {
+  return Math.min(640, Math.round(window.innerHeight * 0.82));
+}
 type PanelSide = 'left' | 'right' | 'top' | 'bottom';
 const panelPos = ref({ x: 0, y: 0 });
 const panelSide = ref<PanelSide>('left');
+/** 面板尺寸：w 最小 440（拖边只能放大），h 为 null 时高度自适应上限 */
+const panelSize = ref<{ h: null | number; w: number }>({ h: null, w: PANEL_W });
+const panelRef = ref<HTMLElement>();
+const fabRef = ref<HTMLElement>();
+/** 用户手动拖动过面板后位置记忆：重新打开不再自动重排，仅做视口收拢 */
+let positionSet = false;
 
 function layoutPanel() {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  // 面板实际高度随内容变化，按最大值（max-height）保守估算
-  const ph = Math.min(640, Math.round(vh * 0.82));
-  const fx = fabPos.value.x;
-  const fy = fabPos.value.y;
-  let x = fx - PANEL_GAP - PANEL_W;
+  const w = panelSize.value.w;
+  // 面板实际高度随内容变化，未设定时按最大值（默认高度）保守估算
+  const ph = panelSize.value.h ?? defaultPanelHeight();
+  // 以悬浮球中心为定位锚点
+  const fr = fabRef.value?.getBoundingClientRect();
+  const fx =
+    (fr?.left ?? vw - FAB_MARGIN - FAB_SIZE) + (fr?.width ?? FAB_SIZE) / 2;
+  const fy =
+    (fr?.top ?? vh - FAB_MARGIN - FAB_SIZE) + (fr?.height ?? FAB_SIZE) / 2;
+  let x = fx - PANEL_GAP - w;
   let y = fy + FAB_SIZE / 2 - ph / 2;
   let side: PanelSide = 'left';
   // 左侧放不下 → 右侧
@@ -142,8 +178,8 @@ function layoutPanel() {
     side = 'right';
   }
   // 左右都放不下 → 上方够则上，否则下
-  if ((side === 'left' && x < 0) || (side === 'right' && x + PANEL_W > vw)) {
-    x = Math.min(Math.max(fx + FAB_SIZE / 2 - PANEL_W / 2, 8), vw - PANEL_W - 8);
+  if ((side === 'left' && x < 0) || (side === 'right' && x + w > vw)) {
+    x = Math.min(Math.max(fx + FAB_SIZE / 2 - w / 2, 8), vw - w - 8);
     if (fy - PANEL_GAP - ph >= 8) {
       y = fy - PANEL_GAP - ph;
       side = 'top';
@@ -156,104 +192,210 @@ function layoutPanel() {
   panelPos.value = { x, y };
   panelSide.value = side;
 }
-watch(open, (v) => {
-  if (v) layoutPanel();
-});
 
-// ===== 悬浮球：拖动 + 右侧贴边吸附 =====
-const FAB_SIZE = 56;
-const FAB_MARGIN = 24;
-/** 吸附判定：球中心距屏幕右缘 150px 内则贴边吸附 */
-const SNAP_RANGE = 150;
-
-const fabPos = ref({
-  x: window.innerWidth - FAB_MARGIN - FAB_SIZE,
-  y: window.innerHeight - FAB_MARGIN - FAB_SIZE,
-});
-const snapped = ref(false);
-const draggingNow = ref(false);
-let mouseStart: { x: number; y: number } | null = null;
-let moveOrigin: { x: number; y: number } | null = null;
-let moved = false;
-
-function clampFab(x: number, y: number) {
-  return {
-    x: Math.min(Math.max(x, 0), window.innerWidth - FAB_SIZE),
-    y: Math.min(Math.max(y, 0), window.innerHeight - FAB_SIZE),
-  };
+/** 把面板位置收拢回视口内（窗口缩放/退出全屏/重开时兜底） */
+function clampPanelPos() {
+  const h = panelRef.value?.getBoundingClientRect().height ?? defaultPanelHeight();
+  panelPos.value.x = Math.min(
+    Math.max(panelPos.value.x, 8),
+    window.innerWidth - panelSize.value.w - 8,
+  );
+  panelPos.value.y = Math.min(
+    Math.max(panelPos.value.y, 8),
+    window.innerHeight - h - 8,
+  );
 }
 
-function onFabMouseDown(e: MouseEvent) {
-  if (e.button !== 0) return;
-  // 阻止图片原生拖拽与文本选中
-  e.preventDefault();
-  mouseStart = { x: e.clientX, y: e.clientY };
-  moveOrigin = { ...fabPos.value };
-  moved = false;
-  window.addEventListener('mousemove', onFabMouseMove);
-  window.addEventListener('mouseup', onFabMouseUp);
+// ===== 全屏：铺满内容层（#__vben_main_content，天然排除侧边栏/头部/标签页） =====
+// 与 @vben-core/shared/constants ELEMENT_ID_MAIN_CONTENT 保持一致（稳定 DOM 契约）
+const MAIN_CONTENT_ID = '__vben_main_content';
+const fullscreen = ref(false);
+const fsRect = ref<null | { height: number; left: number; top: number; width: number }>(
+  null,
+);
+let resizeObserver: null | ResizeObserver = null;
+
+function syncFullscreenRect() {
+  const el = document.getElementById(MAIN_CONTENT_ID);
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  fsRect.value = { height: r.height, left: r.left, top: r.top, width: r.width };
 }
 
-function onFabMouseMove(e: MouseEvent) {
-  if (!mouseStart || !moveOrigin) return;
-  const dx = e.clientX - mouseStart.x;
-  const dy = e.clientY - mouseStart.y;
-  // 位移超过 5px 才算拖动，避免抖动误判单击
-  if (!moved && Math.hypot(dx, dy) < 5) return;
-  moved = true;
-  draggingNow.value = true;
-  snapped.value = false;
-  fabPos.value = clampFab(moveOrigin.x + dx, moveOrigin.y + dy);
-  // 面板打开时跟随球实时重定位
-  if (open.value) layoutPanel();
-}
-
-function onFabMouseUp() {
-  window.removeEventListener('mousemove', onFabMouseMove);
-  window.removeEventListener('mouseup', onFabMouseUp);
-  if (!moved) {
-    // 未拖动 → 单击：开/收对话层
-    toggle();
-  } else if (
-    fabPos.value.x + FAB_SIZE / 2 >=
-    window.innerWidth - SNAP_RANGE
-  ) {
-    // 拖动松开且靠近右缘 → 吸附贴边（完整可见）
-    snapped.value = true;
-    fabPos.value = clampFab(window.innerWidth - FAB_SIZE, fabPos.value.y);
+function toggleFullscreen() {
+  if (!fullscreen.value) {
+    syncFullscreenRect();
+    fullscreen.value = true;
+    // 跟随窗口/侧边栏折叠等内容层尺寸变化（窗口缩放时 RO 亦会触发）
+    resizeObserver = new ResizeObserver(() => syncFullscreenRect());
+    const el = document.getElementById(MAIN_CONTENT_ID);
+    if (el) resizeObserver.observe(el);
+  } else {
+    fullscreen.value = false;
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    clampPanelPos();
   }
-  mouseStart = null;
-  moveOrigin = null;
-  draggingNow.value = false;
 }
 
-// 窗口缩放时把球拉回可视区（吸附态保持右缘贴边），面板同步重定位
+/** 面板样式：全屏铺内容层；否则悬浮定位 + 自定义尺寸（h 未设时高度自适应） */
+const panelStyle = computed(() => {
+  if (fullscreen.value && fsRect.value) {
+    return {
+      height: `${fsRect.value.height}px`,
+      left: `${fsRect.value.left}px`,
+      maxHeight: 'none',
+      top: `${fsRect.value.top}px`,
+      transformOrigin: 'center center',
+      width: `${fsRect.value.width}px`,
+    };
+  }
+  const style: Record<string, string> = {
+    left: `${panelPos.value.x}px`,
+    top: `${panelPos.value.y}px`,
+    transformOrigin:
+      panelSide.value === 'right'
+        ? 'left center'
+        : panelSide.value === 'left'
+          ? 'right center'
+          : panelSide.value === 'top'
+            ? 'center bottom'
+            : 'center top',
+    width: `${panelSize.value.w}px`,
+  };
+  if (panelSize.value.h !== null) {
+    style.height = `${panelSize.value.h}px`;
+    style.maxHeight = 'none';
+  }
+  return style;
+});
+
+// ===== 拖边缩放：左/右/顶缘调尺寸（被拖缘跟随鼠标、对侧固定），下缘调高 =====
+function startResize(
+  e: MouseEvent,
+  edge: 'bottom' | 'left' | 'right' | 'top',
+) {
+  if (fullscreen.value) return;
+  e.preventDefault();
+  const startX = e.clientX;
+  const startY = e.clientY;
+  const startW = panelSize.value.w;
+  const startH =
+    panelRef.value?.getBoundingClientRect().height ?? defaultPanelHeight();
+  const startLeft = panelPos.value.x;
+  const startTop = panelPos.value.y;
+  const minH = defaultPanelHeight();
+  const onMove = (ev: MouseEvent) => {
+    const dx = ev.clientX - startX;
+    const dy = ev.clientY - startY;
+    if (edge === 'right') {
+      const w = Math.min(
+        Math.max(startW + dx, PANEL_W),
+        window.innerWidth - panelPos.value.x - 8,
+      );
+      panelSize.value.w = w;
+    } else if (edge === 'left') {
+      // 左缘跟随鼠标，右缘保持不动；不越过左边界
+      const w = Math.min(
+        Math.max(startW - dx, PANEL_W),
+        startLeft + startW - 8,
+      );
+      panelSize.value.w = w;
+      panelPos.value.x = startLeft + (startW - w);
+    } else if (edge === 'top') {
+      // 顶缘跟随鼠标，底缘保持不动；不越过上边界
+      const h = Math.min(Math.max(startH - dy, minH), startTop + startH - 8);
+      panelSize.value.h = h;
+      panelPos.value.y = startTop + (startH - h);
+    } else {
+      panelSize.value.h = Math.min(
+        Math.max(startH + dy, minH),
+        window.innerHeight - panelPos.value.y - 8,
+      );
+    }
+  };
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+}
+
+/** 按住面板头部空白处拖动位置；松开定位并记忆，此后重开不再自动重排 */
+function startPanelDrag(e: MouseEvent) {
+  if (fullscreen.value) return;
+  // 头部上的按钮（清空/全屏/关闭）不触发拖动
+  if ((e.target as HTMLElement).closest('button')) return;
+  e.preventDefault();
+  const startX = e.clientX;
+  const startY = e.clientY;
+  const startPos = { ...panelPos.value };
+  const panelH = () =>
+    panelRef.value?.getBoundingClientRect().height ?? defaultPanelHeight();
+  const onMove = (ev: MouseEvent) => {
+    panelPos.value = {
+      x: Math.min(
+        Math.max(startPos.x + (ev.clientX - startX), 8),
+        window.innerWidth - panelSize.value.w - 8,
+      ),
+      y: Math.min(
+        Math.max(startPos.y + (ev.clientY - startY), 8),
+        window.innerHeight - panelH() - 8,
+      ),
+    };
+  };
+  const onUp = () => {
+    positionSet = true;
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+}
+
+watch(open, (v) => {
+  if (v) {
+    // 拖动过则保留用户位置，否则按悬浮球锚点自动排布
+    if (positionSet) {
+      clampPanelPos();
+    } else {
+      layoutPanel();
+    }
+  } else if (fullscreen.value) {
+    // 关闭面板时退出全屏态，下次打开恢复常规悬浮尺寸
+    toggleFullscreen();
+  }
+});
+
+// 窗口缩放时面板保持在视口内
 function onWindowResize() {
-  fabPos.value = snapped.value
-    ? clampFab(window.innerWidth - FAB_SIZE, fabPos.value.y)
-    : clampFab(fabPos.value.x, fabPos.value.y);
-  if (open.value) layoutPanel();
+  if (open.value && !fullscreen.value) {
+    if (positionSet) {
+      clampPanelPos();
+    } else {
+      layoutPanel();
+    }
+  }
 }
 window.addEventListener('resize', onWindowResize);
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onWindowResize);
-  window.removeEventListener('mousemove', onFabMouseMove);
-  window.removeEventListener('mouseup', onFabMouseUp);
 });
 
-async function handleSend() {
+function handleSend() {
   const text = inputText.value.trim();
   if (!text || loading.value) return;
   inputText.value = '';
-  await send(text);
-  // 用户主动发起：无论当前阅读位置，强制定位到最新消息
+  // 发起后立即滚底展示新消息与思考中气泡（不等上游响应与整条流结束）
+  void send(text).catch(() => {});
   void nextTick(() => scrollToBottom(true));
 }
 
-async function handleSuggestion(text: string) {
+function handleSuggestion(text: string) {
   if (loading.value) return;
   inputText.value = '';
-  await send(text);
+  void send(text).catch(() => {});
   void nextTick(() => scrollToBottom(true));
 }
 
@@ -271,11 +413,19 @@ function isNearBottom(): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_THRESHOLD;
 }
 
+/** 视口是否贴底（驱动「回到底部」按钮显隐，随滚动事件实时维护） */
+const atBottom = ref(true);
+
+function onBodyScroll() {
+  atBottom.value = isNearBottom();
+}
+
 function scrollToBottom(force = false) {
   const el = scrollRef.value;
   // 非强制滚动仅在底部附近跟随：用户上翻阅读时不被拉回，滚回底部自动恢复
   if (el && (force || isNearBottom())) {
     el.scrollTop = el.scrollHeight;
+    atBottom.value = true;
   }
 }
 
@@ -287,19 +437,15 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
 </script>
 
 <template>
-  <!-- 悬浮入口按钮：可拖动，靠近右缘 150px 内松开自动贴边吸附 -->
+  <!-- 悬浮入口按钮：点击弹出/隐藏对话层（固定右下角，不可拖动） -->
   <div
+    ref="fabRef"
     class="ai-fab"
-    :class="{
-      active: open,
-      'ai-fab--snapped': snapped,
-      'ai-fab--dragging': draggingNow,
-    }"
-    :style="{ left: `${fabPos.x}px`, top: `${fabPos.y}px` }"
+    :class="{ active: open }"
     role="button"
     tabindex="0"
     :aria-label="open ? $t('ai.chat.closeAria') : $t('ai.chat.openAria')"
-    @mousedown="onFabMouseDown"
+    @click="toggle"
     @keydown.enter="toggle"
   >
     <img
@@ -311,20 +457,40 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
     <span v-if="loading" class="ai-fab__dot" />
   </div>
 
-  <!-- 聊天面板：定位跟随悬浮球（默认左侧，空间不足换右/上/下） -->
+  <!-- 聊天面板：定位跟随悬浮球（默认左侧，空间不足换右/上/下）；支持拖边缩放与全屏 -->
   <Transition name="ai-slide">
     <section
       v-if="open"
+      ref="panelRef"
       class="ai-panel"
-      :style="{
-        left: `${panelPos.x}px`,
-        top: `${panelPos.y}px`,
-        transformOrigin:
-          panelSide === 'right' ? 'left center' : panelSide === 'left' ? 'right center' : panelSide === 'top' ? 'center bottom' : 'center top',
-      }"
+      :class="{ 'is-fullscreen': fullscreen }"
+      :style="panelStyle"
     >
+      <!-- 拖边缩放把手（贴内缘，面板 overflow:hidden 内生效） -->
+      <div
+        v-if="!fullscreen"
+        class="ai-resizer ai-resizer--left"
+        @mousedown.prevent="startResize($event, 'left')"
+      ></div>
+      <div
+        v-if="!fullscreen"
+        class="ai-resizer ai-resizer--right"
+        @mousedown.prevent="startResize($event, 'right')"
+      ></div>
+      <div
+        v-if="!fullscreen"
+        class="ai-resizer ai-resizer--top"
+        @mousedown.prevent="startResize($event, 'top')"
+      ></div>
+      <div
+        v-if="!fullscreen"
+        class="ai-resizer ai-resizer--bottom"
+        @mousedown.prevent="startResize($event, 'bottom')"
+      ></div>
+
       <!-- 标题栏 -->
-      <header class="ai-panel__header">
+      <!-- 头部：按住空白处可拖动面板位置，松开定位 -->
+      <header class="ai-panel__header" @mousedown="startPanelDrag">
         <div class="ai-panel__title">
           <img src="/logo.png" alt="" class="ai-panel__logo" />
           <span>{{ $t('ai.chat.title') }}</span>
@@ -336,16 +502,25 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
             :disabled="loading"
             @click="clear"
           >
-            <TrashIcon :size="18" />
+            <Trash2 :size="18" />
+          </button>
+          <button
+            class="ai-icon-btn"
+            :title="fullscreen ? $t('ai.chat.exitFullscreen') : $t('ai.chat.fullscreen')"
+            @click="toggleFullscreen"
+          >
+            <Minimize v-if="fullscreen" :size="18" />
+            <Maximize v-else :size="18" />
           </button>
           <button class="ai-icon-btn" :title="$t('ai.chat.close')" @click="toggle">
-            <CloseIcon :size="18" />
+            <X :size="18" />
           </button>
         </div>
       </header>
 
-      <!-- 消息区 -->
-      <div ref="scrollRef" class="ai-panel__body">
+      <!-- 消息区：外层相对定位，承载「回到底部」悬浮按钮 -->
+      <div class="ai-panel__main">
+        <div ref="scrollRef" class="ai-panel__body" @scroll="onBodyScroll">
         <!-- 空状态 -->
         <div v-if="messages.length === 0" class="ai-empty">
           <div class="ai-empty__avatar">
@@ -377,9 +552,9 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
             class="ai-row ai-row--bot"
           >
             <img src="/logo.png" alt="" class="ai-avatar" />
-            <div class="ai-bubble ai-bubble--bot" :class="{ 'is-error': msg.isError }">
-              <!-- 思考中指示器 -->
-              <div v-if="msg.thinking" class="ai-thinking">
+            <div class="ai-msg" :class="{ 'is-error': msg.isError }">
+              <!-- 等待首片段的加载指示（尚无思考文本时，非思考模型同样适用） -->
+              <div v-if="msg.thinking && !msg.reasoning" class="ai-thinking">
                 <span class="ai-thinking__dots">
                   <i /><i /><i />
                 </span>
@@ -389,8 +564,19 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
                 </span>
               </div>
 
+              <!-- 思考过程面板：思考中流式展开，正文开始自动收起，可回看 -->
+              <ThinkingPanel
+                v-if="msg.reasoning"
+                :active="!!msg.thinking"
+                :reasoning="msg.reasoning"
+                :think-ms="msg.thinkMs"
+                :thinking-start="msg.thinkingStart"
+                :expanded="msg.thinkExpanded"
+                @toggle="toggleThinking(msg)"
+              />
+
               <MarkdownContent
-                v-else-if="msg.content"
+                v-if="msg.content"
                 :content="msg.content"
                 :streaming="msg.streaming"
               />
@@ -404,14 +590,14 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
                   @click="toggleCitation(msg.id, ci)"
                 >
                   <div class="ai-cite__head">
-                    <span class="ai-cite__icon">📖</span>
+                    <BookOpenText :size="13" class="ai-cite__icon" />
                     <span class="ai-cite__doc">{{ cite.docName }}</span>
                     <span class="ai-cite__meta">#{{ cite.seq }} · {{ cite.score.toFixed(4) }}</span>
-                    <span
+                    <ChevronDown
+                      :size="12"
                       class="ai-cite__arrow"
                       :class="{ 'is-open': expandedCitations.has(`${msg.id}#${ci}`) }"
-                      >▾</span
-                    >
+                    />
                   </div>
                   <div v-if="expandedCitations.has(`${msg.id}#${ci}`)" class="ai-cite__content">
                     {{ cite.content }}
@@ -422,7 +608,8 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
                       type="button"
                       @click.stop="openDocPreview(cite.docId, cite.seq)"
                     >
-                      {{ $t('ai.citation.viewSource') }} ↗
+                      {{ $t('ai.citation.viewSource') }}
+                      <ExternalLink :size="11" />
                     </button>
                   </div>
                 </div>
@@ -442,7 +629,9 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
               <!-- 确认卡片 -->
               <div v-for="card in msg.cards" :key="card.toolCallId" class="ai-card">
                 <div class="ai-card__title">
-                  <span class="ai-card__title-icon">📋</span>
+                  <span class="ai-card__title-icon">
+                    <ClipboardList :size="14" />
+                  </span>
                   <span>{{ card.title }}</span>
                 </div>
                 <table class="ai-card__table">
@@ -472,7 +661,7 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
                 </div>
 
                 <div v-else-if="card.status === 'done'" class="ai-card__status ai-card__status--ok">
-                  ✅ {{ card.summary }}
+                  <CircleCheckBig :size="14" /> {{ card.summary }}
                 </div>
 
                 <div v-else-if="card.status === 'cancelled'" class="ai-card__status">
@@ -483,7 +672,7 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
                   v-else-if="card.status === 'error'"
                   class="ai-card__status ai-card__status--err"
                 >
-                  ❌ {{ card.errorMsg }}
+                  <CircleX :size="14" /> {{ card.errorMsg }}
                 </div>
               </div>
 
@@ -492,6 +681,18 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
             </div>
           </div>
         </template>
+        </div>
+
+        <!-- 回到底部：视口离底时出现，点击强制滚底并恢复跟随 -->
+        <button
+          v-if="!atBottom && messages.length > 0"
+          class="ai-jump"
+          type="button"
+          :title="$t('ai.chat.scrollToBottom')"
+          @click="scrollToBottom(true)"
+        >
+          <ArrowDown :size="16" />
+        </button>
       </div>
 
       <!-- 输入区 -->
@@ -511,7 +712,7 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
             :title="$t('ai.chat.stop')"
             @click="stop"
           >
-            <StopIcon :size="18" />
+            <Square :size="18" />
           </button>
           <button
             v-else
@@ -520,7 +721,7 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
             :disabled="!inputText.trim()"
             @click="handleSend"
           >
-            <SendIcon :size="18" />
+            <ArrowUp :size="18" />
           </button>
         </div>
       </footer>
@@ -534,6 +735,8 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
 <style scoped>
 .ai-fab {
   position: fixed;
+  right: 24px;
+  bottom: 24px;
   width: 56px;
   height: 56px;
   border-radius: 50%;
@@ -547,25 +750,10 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
   user-select: none;
   transition:
     transform 0.25s ease,
-    box-shadow 0.2s,
-    left 0.4s cubic-bezier(0.22, 1, 0.36, 1),
-    top 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow 0.2s;
 }
 .ai-fab:hover {
   box-shadow: 0 6px 20px rgb(99 102 241 / 50%);
-}
-.ai-fab--dragging {
-  cursor: grabbing;
-  /* 拖动中禁用位移过渡，跟手不滞；吸附是靠松手后恢复过渡实现的缓动 */
-  transition: transform 0.15s, box-shadow 0.2s;
-  transform: scale(1.05);
-  box-shadow: 0 8px 24px rgb(99 102 241 / 55%);
-}
-/* 吸附态：球完整贴屏幕右缘可见 */
-.ai-fab--snapped {
-  box-shadow:
-    -6px 0 16px rgb(99 102 241 / 35%),
-    0 4px 16px rgb(99 102 241 / 40%);
 }
 .ai-fab.active {
   transform: scale(0.9);
@@ -600,7 +788,7 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
 
 .ai-panel {
   position: fixed;
-  width: 400px;
+  width: 440px;
   max-height: min(640px, 82vh);
   display: flex;
   flex-direction: column;
@@ -610,6 +798,46 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
   background: var(--el-bg-color, #fff);
   border: 1px solid var(--el-border-color-light, #e4e7ed);
   box-shadow: 0 12px 40px rgb(0 0 0 / 18%);
+}
+/* 全屏铺内容层：去圆角与边框阴影 */
+.ai-panel.is-fullscreen {
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+
+/* 拖边缩放把手：贴面板内缘的透明热区 */
+.ai-resizer {
+  position: absolute;
+  z-index: 30;
+}
+.ai-resizer--left {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 5px;
+  cursor: ew-resize;
+}
+.ai-resizer--right {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 5px;
+  cursor: ew-resize;
+}
+.ai-resizer--top {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 5px;
+  cursor: ns-resize;
+}
+.ai-resizer--bottom {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 5px;
+  cursor: ns-resize;
 }
 
 /* 标题栏 */
@@ -621,6 +849,10 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
   background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
   color: #fff;
   flex-shrink: 0;
+}
+/* 非全屏时头部空白处可按住拖动面板 */
+.ai-panel:not(.is-fullscreen) .ai-panel__header {
+  cursor: move;
 }
 .ai-panel__title {
   display: flex;
@@ -670,7 +902,7 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
   display: flex;
   flex-direction: column;
   gap: 14px;
-  background: var(--el-fill-color-light, #f7f8fa);
+  background: var(--el-bg-color, #fff);
 }
 .ai-panel__body::-webkit-scrollbar {
   width: 5px;
@@ -757,9 +989,9 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
   object-fit: cover;
 }
 
-/* 气泡 */
+/* 用户气泡（助手消息无底色：正文直接排在面板底色上，对齐主流对话产品阅读型排版） */
 .ai-bubble {
-  max-width: 290px;
+  max-width: 320px;
   padding: 10px 14px;
   border-radius: 14px;
   font-size: 14px;
@@ -773,15 +1005,50 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
   border-bottom-right-radius: 4px;
   box-shadow: 0 2px 8px rgb(99 102 241 / 25%);
 }
-.ai-bubble--bot {
-  background: var(--el-bg-color, #fff);
+
+/* 助手消息内容区：头像 + 内容平铺，承载思考面板/正文/卡片 */
+.ai-msg {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.65;
   color: var(--el-text-color-primary, #303133);
-  border: 1px solid var(--el-border-color-lighter, #ebeef5);
-  border-bottom-left-radius: 4px;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 4%);
 }
-.ai-bubble.is-error {
+.ai-msg.is-error {
   color: var(--el-color-danger, #f56c6c);
+}
+
+/* 消息区容器：相对定位承载「回到底部」悬浮按钮 */
+.ai-panel__main {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.ai-jump {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--el-border-color-light, #e4e7ed);
+  border-radius: 50%;
+  background: var(--el-bg-color, #fff);
+  color: var(--el-text-color-regular, #606266);
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+  z-index: 10;
+  transition:
+    transform 0.15s,
+    color 0.15s;
+}
+.ai-jump:hover {
+  transform: translateX(-50%) translateY(-2px);
+  color: #6366f1;
 }
 
 /* 思考中指示器 */
@@ -851,13 +1118,13 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
   }
 }
 
-/* 工具确认卡片 */
+/* 工具确认卡片：白底与消息区一致，边框区分层级 */
 .ai-card {
   margin-top: 10px;
   border: 1px solid var(--el-border-color-light, #e4e7ed);
   border-radius: 10px;
   overflow: hidden;
-  background: var(--el-fill-color-light, #f7f8fa);
+  background: var(--el-bg-color, #fff);
 }
 
 /* 知识库引用溯源卡片：收起显示文档名/序号/得分，点击展开摘要（纯文本展示防注入） */
@@ -881,6 +1148,10 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
   font-size: 12px;
   min-width: 0;
 }
+.ai-cite__icon {
+  flex-shrink: 0;
+  color: var(--el-text-color-secondary, #909399);
+}
 .ai-cite__doc {
   font-weight: 500;
   overflow: hidden;
@@ -894,6 +1165,7 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
   font-variant-numeric: tabular-nums;
 }
 .ai-cite__arrow {
+  display: inline-flex;
   color: var(--el-text-color-secondary, #909399);
   transition: transform 0.15s;
   flex-shrink: 0;
@@ -912,7 +1184,9 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
   overflow-y: auto;
 }
 .ai-cite__jump {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin-top: 6px;
   padding: 1px 8px;
   border: 1px solid hsl(var(--primary) / 40%);
@@ -938,7 +1212,10 @@ watch(messages, () => void nextTick(scrollToBottom), { deep: true });
   border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
 }
 .ai-card__title-icon {
-  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--el-text-color-secondary, #909399);
 }
 .ai-card__table {
   width: 100%;

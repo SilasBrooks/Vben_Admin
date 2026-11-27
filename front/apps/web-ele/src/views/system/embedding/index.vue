@@ -67,9 +67,9 @@ const gridOptions: VxeTableGridOptions<EmbItem> = {
     },
     {
       field: 'isActive',
-      title: $t('embedding.active'),
+      title: $t('embedding.role'),
       width: 90,
-      slots: { default: 'active' },
+      slots: { default: 'role' },
     },
     {
       field: 'createTime',
@@ -196,15 +196,26 @@ async function remove(row: EmbItem) {
         </ElTag>
       </template>
 
-      <template #active="{ row }">
+      <template #role="{ row }">
+        <!-- 主/备语义：激活=主配置；其余启用配置=备选链成员；停用不参与 -->
         <ElTag
-          :type="(row as EmbItem).isActive === 1 ? 'warning' : 'info'"
+          v-if="(row as EmbItem).isActive === 1"
+          type="warning"
           size="small"
-          :effect="(row as EmbItem).isActive === 1 ? 'dark' : 'plain'"
+          effect="dark"
         >
-          {{
-            (row as EmbItem).isActive === 1 ? $t('embedding.active') : $t('embedding.inactive')
-          }}
+          {{ $t('embedding.primary') }}
+        </ElTag>
+        <ElTag
+          v-else-if="(row as EmbItem).enabled === 1"
+          type="primary"
+          size="small"
+          effect="plain"
+        >
+          {{ $t('embedding.backup') }}
+        </ElTag>
+        <ElTag v-else type="info" size="small" effect="plain">
+          {{ $t('embedding.enabledOff') }}
         </ElTag>
       </template>
 

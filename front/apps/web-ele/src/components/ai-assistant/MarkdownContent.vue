@@ -18,6 +18,8 @@ import MarkdownIt from 'markdown-it';
 
 import { $t } from '#/locales';
 
+import { useTypewriter } from './use-typewriter';
+
 // 常用语言子集（注册即含官方别名：js/ts/py/html/sh/yml/md 等），控制 bundle 体积
 hljs.registerLanguage('javascript', javascript);
 hljs.registerLanguage('typescript', typescript);
@@ -96,11 +98,17 @@ function toSafeHtml(text: string): string {
 
 const props = defineProps<{
   content: string;
-  /** 流式输出中：节流重渲；结束/非流式：立即重渲 */
+  /** 流式输出中：打字机平滑揭示 + 节流重渲；结束/非流式：立即全量渲染 */
   streaming?: boolean;
 }>();
 
-/** 参与渲染的文本快照（流式期间按节流周期从 props 同步） */
+/** 打字机补间：流式期间按帧逐字揭示（积压自适应），结束立即补齐全量 */
+const shown = useTypewriter(
+  () => props.content,
+  () => props.streaming === true,
+);
+
+/** 参与渲染的文本快照（流式期间按节流周期同步「已揭示切片」） */
 const renderedText = ref(props.content);
 
 const html = computed(() => toSafeHtml(renderedText.value));
@@ -171,23 +179,28 @@ let copiedTimer: null | ReturnType<typeof setTimeout> = null;
 
 let timer: null | ReturnType<typeof setTimeout> = null;
 
+/** 渲染「已揭示切片」：打字机揭示变化 → ~100ms 节流整体重渲，避免逐帧完整解析 */
 function flush() {
   timer = null;
-  if (renderedText.value !== props.content) {
-    renderedText.value = props.content;
+  const text = props.content.slice(0, shown.value);
+  if (renderedText.value !== text) {
+    renderedText.value = text;
   }
 }
+
+watch(shown, () => {
+  if (!props.streaming) return;
+  if (timer === null) {
+    timer = setTimeout(flush, 100);
+  }
+});
 
 watch(
   () => props.content,
   (val) => {
+    // 非流式期间内容被替换（错误兜底等）：立即同步
     if (!props.streaming) {
       renderedText.value = val;
-      return;
-    }
-    // 流式中 ~100ms 节流整体重渲，避免每个 delta 触发完整解析
-    if (timer === null) {
-      timer = setTimeout(flush, 100);
     }
   },
 );
@@ -202,6 +215,9 @@ watch(
         timer = null;
       }
       renderedText.value = props.content;
+    } else {
+      // 流式开始/继续：立即对齐一次已揭示切片
+      flush();
     }
   },
   { immediate: true },

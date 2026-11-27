@@ -29,3 +29,5 @@ docs/
 
 # ---- 本地环境文件 ----
 *.local
+
+docs/data-key-backup.txt

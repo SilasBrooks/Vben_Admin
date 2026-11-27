@@ -2,6 +2,7 @@ package com.vben.service.module.ai.llm;
 
 import com.vben.service.common.BizException;
 import com.vben.service.module.ai.client.LlmClient;
+import com.vben.service.module.ai.common.AiKeyCipher;
 import com.vben.service.module.ai.llm.mapper.SysLlmConfigMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -18,13 +19,17 @@ import static org.mockito.Mockito.when;
 
 /**
  * LLM 模型配置服务单测：不启动容器，mock Mapper 与 LlmClient，
- * 重点验证 Key 脱敏、名称唯一、全局唯一激活与激活行禁删。
+ * 重点验证 Key 加密入库与脱敏回显、名称唯一、全局唯一激活与激活行禁删。
  */
 class LlmConfigServiceTest {
 
+  /** 测试固定数据密钥（Base64 32 字节），与 PasswordRecoveryIntegrationTest 保持一致 */
+  static final String TEST_DATA_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+
   private final SysLlmConfigMapper mapper = Mockito.mock(SysLlmConfigMapper.class);
   private final LlmClient llmClient = Mockito.mock(LlmClient.class);
-  private final SysLlmConfigService service = new SysLlmConfigService(mapper, llmClient);
+  private final AiKeyCipher cipher = new AiKeyCipher(TEST_DATA_KEY);
+  private final SysLlmConfigService service = new SysLlmConfigService(mapper, llmClient, cipher);
 
   private SysLlmConfig cfg(Long id, String name, int isActive, int enabled) {
     SysLlmConfig c = new SysLlmConfig();
@@ -84,6 +89,19 @@ class LlmConfigServiceTest {
     SysLlmConfig input = new SysLlmConfig();
     input.setName("x");
     assertThatThrownBy(() -> service.create(input)).isInstanceOf(BizException.class);
+  }
+
+  @Test
+  void createEncryptsApiKey() {
+    when(mapper.selectCount(any())).thenReturn(0L);
+    SysLlmConfig input = cfg(null, "DeepSeek 生产", 0, 1);
+    when(mapper.selectById(any())).thenReturn(input);
+
+    service.create(input);
+
+    // 库中写入即密文；解密回原文后脱敏链路不变
+    assertThat(input.getApiKey()).startsWith("enc:");
+    assertThat(cipher.decrypt(input.getApiKey())).isEqualTo("sk-1234567890abcd");
   }
 
   // ------------------------------------------------------------------

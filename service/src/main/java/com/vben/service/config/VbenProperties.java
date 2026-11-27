@@ -18,6 +18,7 @@ public class VbenProperties {
   private Cookie cookie = new Cookie();
   private Cors cors = new Cors();
   private Online online = new Online();
+  private Ai ai = new Ai();
 
   @Data
   public static class Jwt {
@@ -49,5 +50,11 @@ public class VbenProperties {
   public static class Online {
     /** 在线判定滑动窗口：每次认证成功续期，窗口内无任何请求即视为离线（列表自动消失） */
     private Duration activityTtl = Duration.ofMinutes(30);
+  }
+
+  @Data
+  public static class Ai {
+    /** AI 全局并发上限：同时进行的对话/计划数，超限快速拒绝并提示繁忙（默认 20） */
+    private int maxConcurrent = 20;
   }
 }
